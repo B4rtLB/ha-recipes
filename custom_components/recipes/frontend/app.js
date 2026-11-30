@@ -51,6 +51,7 @@ const I = {
   code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5"/></svg>',
   tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7a1 1 0 0 1 .7.3l7.6 7.6a1.5 1.5 0 0 1 0 2.1l-6.2 6.2a1.5 1.5 0 0 1-2.1 0L3.8 12.9a1 1 0 0 1-.3-.7z"/><circle cx="8.3" cy="8.3" r="1.4" fill="currentColor"/></svg>',
   shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.5c5 0 6 10 11 10H21M3 17h3.5c1.8 0 3-1 4-2.2M13.5 9.2C14.5 8 15.7 7 17.5 7H21M18.5 4L21.5 7l-3 3M18.5 14l3 3-3 3"/></svg>',
+  doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6"/></svg>',
   paste: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="5" y="4.5" width="14" height="16.5" rx="2.5"/><path d="M9 4.5V3h6v1.5"/></svg>',
 };
 
@@ -1228,10 +1229,35 @@ function openAddSheet() {
   });
 }
 
+async function fetchPdf(r) {
+  const servings = r.servings ? "?servings=" + store.get("servings." + r.id, r.servings) : "";
+  const token = await Auth.access();
+  const res = await fetch(`/api/recipes/${r.id}/pdf${servings}`, { headers: { Authorization: "Bearer " + token } });
+  if (!res.ok) throw new Error("Couldn't make the PDF (" + res.status + ")");
+  const name = (r.title || "").replace(/[^\p{L}\p{N} ()'&,.-]+/gu, " ").trim().slice(0, 60) || "Recipe";
+  return new File([await res.blob()], name + ".pdf", { type: "application/pdf" });
+}
+
+// The iPhone share menu with the file; without it (desktop browsers) the file is downloaded.
+function sharePdf(file, r) {
+  if (!file) return;
+  if (navigator.canShare?.({ files: [file] })) {
+    navigator.share({ files: [file], title: r.title }).catch((err) => { if (err.name !== "AbortError") toast(err.message); });
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
 function openMoreSheet(r) {
   const url = (r.source || {}).url_canonical || (r.source || {}).url;
+  let pdfFile = null;
   openSheet(`<div class="menu">
       ${url ? `<button data-m="open">${I.link}Open original</button>` : ""}
+      ${r.status === "ready" ? `<button data-m="pdf" disabled>${I.doc}<span>Preparing PDF…</span></button>` : ""}
       ${navigator.share ? `<button data-m="share">${I.share}Share link</button>` : ""}
       ${r.status === "ready" ? `<button data-m="photo">${I.camera}Add photo</button>` : ""}
       <button data-m="reset">${I.check}Uncheck ingredients and steps</button>
@@ -1240,8 +1266,16 @@ function openMoreSheet(r) {
       <button data-m="delete" class="danger">${I.trash}Delete recipe</button>
     </div>`,
   (sh, close) => {
+    // iOS only opens the share menu straight from a tap, so the file is made while this menu opens.
+    const pdfButton = $('[data-m="pdf"]', sh);
+    if (pdfButton) fetchPdf(r).then((file) => {
+      pdfFile = file;
+      pdfButton.disabled = false;
+      $("span", pdfButton).textContent = "Share as PDF";
+    }).catch((err) => { $("span", pdfButton).textContent = "PDF not available"; toast(err.message); });
     $$("[data-m]", sh).forEach((b) => b.onclick = async () => {
       const m = b.dataset.m; close();
+      if (m === "pdf") sharePdf(pdfFile, r);
       if (m === "open") window.open(url, "_blank");
       if (m === "share") navigator.share({ title: r.title, url }).catch(() => {});
       if (m === "reset") { store.set("checked." + r.id, []); store.set("steps." + r.id, []); renderDetail(r.id); }

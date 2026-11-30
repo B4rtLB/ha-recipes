@@ -275,6 +275,33 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
     await page.click('[data-chip=""]');
   }
 
+  // share as PDF: made while the menu opens, handed to the share menu (stubbed), else downloaded
+  await page.locator('.card:has(.badge)').first().click(); // a ready recipe with a video
+  await page.waitForSelector('#hero');
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    navigator.canShare = (d) => !!d.files?.length;
+    navigator.share = async (d) => { const f = d.files[0]; window.shared = { name: f.name, type: f.type, head: await f.slice(0, 5).text() }; };
+  });
+  await page.click('[data-act="more"]');
+  await page.waitForSelector('[data-m="pdf"]:not([disabled])');
+  await page.waitForTimeout(600);
+  await shot('20-share-pdf');
+  await page.click('[data-m="pdf"]');
+  await page.waitForFunction(() => window.shared);
+  const shared = await page.evaluate(() => window.shared);
+  ok(shared.name.endsWith('.pdf') && shared.type === 'application/pdf' && shared.head === '%PDF-', `PDF goes to the share menu ${JSON.stringify(shared)}`);
+  await page.evaluate(() => { navigator.canShare = undefined; });
+  await page.waitForTimeout(500);
+  await page.click('[data-act="more"]');
+  await page.waitForSelector('[data-m="pdf"]:not([disabled])');
+  await page.waitForTimeout(600);
+  const download = page.waitForEvent('download');
+  await page.click('[data-m="pdf"]');
+  ok((await download).suggestedFilename().endsWith('.pdf'), 'without a share menu the PDF is downloaded');
+  await page.evaluate(() => { location.hash = '#/'; });
+  await page.waitForSelector('.pl-row');
+
   // wide screen: developer sidebar next to the recipe
   const wide = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: 'dark', baseURL: BASE });
   await wide.addInitScript((r) => localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })), refresh);

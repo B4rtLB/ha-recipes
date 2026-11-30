@@ -16,6 +16,7 @@ Home Assistant does the heavy lifting in the background:
 - Ingredients you can tick off, servings stepper (scales amounts), steps you can tick off.
 - Timer buttons start a timer in the iOS **Clock** app through the *Recipe Timer* shortcut.
 - **Add to shopping list**: sends the ingredients you still need to a Home Assistant to-do list (e.g. `todo.shopping_list`).
+- **Share as PDF** (••• on a recipe): the recipe with its picture in the app's style, with a link to the original video or page.
 - Keeps the screen on while cooking; works offline for recipes you opened before.
 - Signs in with your normal Home Assistant account (HA's own OAuth), works at home and via Nabu Casa.
 
@@ -39,6 +40,7 @@ All endpoints need a Home Assistant token, except the webhook and the app shell.
 | GET/PATCH/DELETE | `/api/recipes/{id}` | one recipe |
 | POST | `/api/recipes/{id}/retry` | process again |
 | POST | `/api/recipes/{id}/shopping` | add `{"items": [...]}` to the to-do list |
+| GET | `/api/recipes/{id}/pdf` | the recipe as a PDF to share (`?servings=N` scales the amounts) |
 | GET/POST | `/api/recipes/settings` | status / Instagram cookies (admin) |
 | POST | `/api/webhook/{webhook_id}` | share-sheet endpoint (JSON, form, or raw image/PDF body) |
 

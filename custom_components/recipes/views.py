@@ -16,6 +16,7 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import slugify
 
 from .const import (
     CONF_AI_TASK_ENTITY,
@@ -38,7 +39,7 @@ from .const import (
     URL_APP,
     VERSION,
 )
-from . import video
+from . import pdf, video
 from .pipeline import new_recipe_from_payload, save_upload
 
 if TYPE_CHECKING:
@@ -374,6 +375,38 @@ class RecipePhotoView(HomeAssistantView):
         return self.json(serialize(hass, recipe, full=True))
 
 
+class RecipePdfView(HomeAssistantView):
+    """The recipe as a PDF to share."""
+
+    url = URL_API + "/{recipe_id}/pdf"
+    name = "api:recipes:pdf"
+
+    async def get(self, request: web.Request, recipe_id: str) -> web.Response:
+        """Return the PDF; ?servings=N scales the amounts like in the app."""
+        hass: HomeAssistant = request.app["hass"]
+        store = _data(hass).store
+        recipe = store.recipes.get(recipe_id)
+        if recipe is None or recipe.get("status") != STATUS_READY:
+            return self.json_message("Not found", HTTPStatus.NOT_FOUND)
+        try:
+            servings = min(99, max(1, int(request.query["servings"])))
+        except (KeyError, ValueError):
+            servings = None
+        media = recipe.get("media") or {}
+        name = media.get("image") or media.get("poster")
+        folder = store.media_dir(recipe_id)
+
+        def build() -> bytes:
+            path = folder / name if name else None
+            return pdf.recipe_pdf(recipe, path.read_bytes() if path and path.is_file() else None, servings)
+
+        body = await hass.async_add_executor_job(build)
+        filename = (slugify(recipe.get("title") or "", separator="-") or "recipe")[:60] + ".pdf"
+        return web.Response(body=body, content_type="application/pdf", headers={
+            "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store",
+        })
+
+
 class RecipeShoppingView(HomeAssistantView):
     """Add ingredients to a Home Assistant to-do list (e.g. the shopping list)."""
 
@@ -684,7 +717,7 @@ def register_views(hass: HomeAssistant) -> None:
     """Register all HTTP views."""
     for view in (
         AppIndexView, ServiceWorkerView, ManifestView, RecipesListView, SettingsView,
-        RecipeView, RecipeRetryView, RecipePhotosView, RecipePhotoView, RecipeShoppingView, RecipeMediaView,
+        RecipeView, RecipeRetryView, RecipePhotosView, RecipePhotoView, RecipeShoppingView, RecipeMediaView, RecipePdfView,
         RecipeDebugView, RecipeDebugRerunView, RecipeDebugApplyView,
     ):
         hass.http.register_view(view())

@@ -197,6 +197,22 @@ ok(s == 200 and x["mode"] == "lean" and x["shortcut"] == "jsonld", f"re-run foll
 s, x, _ = req("POST", f"/api/recipes/{lj['id']}/debug/rerun", {"mode": "bogus"}); ok(s == 400, f"bad mode in re-run {s}")
 s, r, _ = req("POST", "/api/recipes/settings", {"options": {"extraction_mode": "classic"}}); ok(r["options"]["extraction_mode"] == "classic", "back to classic")
 for rid in (lj["id"], lv["id"]): req("DELETE", f"/api/recipes/{rid}")
+# share as PDF: text, source link, scaled amounts, nothing personal
+import re, zlib
+def pdf_content(data):
+    return b"".join(zlib.decompress(m) for m in re.findall(rb"/Filter /FlateDecode /Length \d+ >>\nstream\n(.*?)\nendstream", data, re.S))
+req("PATCH", f"/api/recipes/{a['id']}", {"my_notes": "SECRETNOTE", "rating": 5})
+s, doc, h = req("GET", f"/api/recipes/{a['id']}/pdf", raw=True)
+ok(s == 200 and doc.startswith(b"%PDF") and doc.rstrip().endswith(b"%%EOF") and h.get("Content-Type") == "application/pdf", f"pdf {s}")
+ok(".pdf" in h.get("Content-Disposition", "") and b"/DCTDecode" in doc and b"/URI (" + FIX.encode() in doc, "pdf has a file name, the picture and the source link")
+text = pdf_content(doc)
+now = req("GET", f"/api/recipes/{a['id']}")[1]  # earlier checks renamed it
+base = int(now["servings"])
+ok(b"(Ingredients)" in text and f"({now['title'].split()[0]})".encode() in text and f"({base} servings)".encode() in text and b"SECRETNOTE" not in text, "pdf text, without personal notes")
+s, doc2, _ = req("GET", f"/api/recipes/{a['id']}/pdf?servings={base * 2}", raw=True)
+ok(s == 200 and f"({base * 2} servings)".encode() in pdf_content(doc2), "pdf follows the chosen servings")
+s, _, _ = req("GET", f"/api/recipes/{a['id']}/pdf", auth=False, raw=True); ok(s == 401, f"pdf needs a token {s}")
+s, _, _ = req("GET", "/api/recipes/nope/pdf", raw=True); ok(s == 404, f"pdf of an unknown recipe {s}")
 # app shell
 s, html, _ = req("GET", "/recipes/", auth=False, raw=True); ok(s == 200 and b"app.js?v=" in html and b"__VERSION__" not in html, "index served")
 s, js, h = req("GET", "/recipes/sw.js", auth=False, raw=True); ok(s == 200 and h.get("Service-Worker-Allowed") == "/recipes/", "sw headers")
