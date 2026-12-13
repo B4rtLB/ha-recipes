@@ -549,6 +549,61 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   ok(!(await page.$('[data-chip]:not([data-chip=""])[aria-pressed="true"]')), 'a fresh start has no filters');
   await page.evaluate((h) => { location.hash = h; }, here);
   await page.waitForSelector('.detail .step .seg');
+  // drawing the same recipe again keeps the place on the page
+  await page.waitForTimeout(600);
+  await page.evaluate(() => window.scrollTo(0, 400));
+  const at = await page.evaluate(() => window.scrollY);
+  await page.click('[data-act="more"]');
+  await page.waitForTimeout(600);
+  await page.click('[data-m="reset"]');
+  await page.waitForTimeout(900);
+  ok(at > 100 && Math.abs((await page.evaluate(() => window.scrollY)) - at) < 3, `the recipe stays where it was ${at}`);
+  // a recipe that is gone has a way back
+  await page.evaluate(() => { location.hash = '#/r/nothere'; });
+  await page.waitForSelector('.splash');
+  await page.click('.splash >> text=Back to recipes');
+  await page.waitForSelector('.pl-row');
+  ok(true, 'a missing recipe leads back to the library');
+  // one timer pill per timer, kept while its clock runs
+  await page.evaluate(() => localStorage.setItem('recipes.timerMode', '"app"'));
+  // any recipe with a timer button
+  const ids = await page.evaluate(async () => {
+    const t = JSON.parse(localStorage.getItem('recipes.auth'));
+    const token = await (await fetch('/auth/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: t.refresh, client_id: location.origin + '/' }) })).json();
+    const get = async (path) => (await fetch('/api/recipes' + path, { headers: { Authorization: 'Bearer ' + token.access_token } })).json();
+    for (const r of (await get('')).recipes) {
+      if (r.status === 'ready' && ((await get('/' + r.id)).steps || []).some((x) => (x.timers || []).length)) return r.id;
+    }
+    return null;
+  });
+  await page.evaluate((id) => { location.hash = '#/r/' + id; }, ids);
+  await page.locator('.timer-chip').first().click();
+  await page.evaluate(() => { window.pill = document.querySelector('.dock-pill'); window.was = window.pill.textContent; });
+  await page.waitForTimeout(2300);
+  const pill = await page.evaluate(() => ({ kept: document.querySelector('.dock-pill') === window.pill, was: window.was, now: window.pill.textContent }));
+  ok(pill.kept && pill.was !== pill.now, `a timer counts down in place ${pill.was.trim()} to ${pill.now.trim()}`);
+  await page.locator('.dock-pill').last().click();
+  await page.evaluate(() => localStorage.removeItem('recipes.timerMode'));
+  await page.evaluate((h) => { location.hash = h; }, here);
+  await page.waitForSelector('.detail .step .seg');
+  // offline with an expired token (this context starts each load with one): what was opened before still shows
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await page.waitForSelector('.detail .step');
+  await page.waitForTimeout(800);
+  await page.evaluate(() => { location.hash = '#/'; });
+  await page.waitForSelector('.pl-row');
+  await ctx.setOffline(true);
+  await page.reload().catch(() => {});
+  const list = await page.waitForSelector('.pl-row', { timeout: 8000 }).then(() => true, () => false);
+  await page.evaluate((h) => { location.hash = h; }, here);
+  const offline = list && await page.waitForSelector('.detail .step', { timeout: 8000 }).then(() => true, () => false);
+  ok(offline, 'offline, the list and a recipe opened before still show after the token expired');
+  await ctx.setOffline(false);
+  await page.evaluate(() => { location.hash = '#/'; });
+  await page.waitForSelector('.pl-row');
+  await page.evaluate((h) => { location.hash = h; }, here);
+  await page.waitForSelector('.detail .step .seg');
   await page.locator('.units').scrollIntoViewIfNeeded();
   await page.click('[data-units="original"]');
   ok((await page.$eval('#ings', (e) => e.querySelector('.qty').textContent)) === '1 cup', 'Original shows cups');

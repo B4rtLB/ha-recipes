@@ -102,7 +102,8 @@ const Auth = {
         this.save({ ...this.tokens, access: t.access_token, exp: Date.now() + t.expires_in * 1000 });
       } catch (err) {
         if (String(err).includes("auth 4")) { this.save(null); this.login(); }
-        throw err;
+        // No network (TypeError): go on, so the service worker can answer from its cache.
+        if (!(err instanceof TypeError)) throw err;
       }
     }
     return this.tokens.access;
@@ -118,7 +119,11 @@ async function api(path, opts = {}) {
     headers["Content-Type"] = "application/json";
   }
   const res = await fetch("/api/recipes" + path, { ...opts, headers, body });
-  if (res.status === 401) { Auth.save(null); Auth.login(); throw new Error("unauthorized"); }
+  if (res.status === 401) {
+    // sent with an expired token because the refresh could not reach the server: not a sign-out
+    if (Auth.tokens && Date.now() > Auth.tokens.exp) throw new Error("Connection lost, try again");
+    Auth.save(null); Auth.login(); throw new Error("unauthorized");
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.message || "Request failed (" + res.status + ")");
   return data;
@@ -251,7 +256,10 @@ function schedulePoll() {
     const before = JSON.stringify(state.recipes.map((r) => [r.id, r.status, r.progress]));
     await loadList().catch(() => {});
     const after = JSON.stringify(state.recipes.map((r) => [r.id, r.status, r.progress]));
-    if (before !== after && route().name === "library") renderLibrary(false);
+    if (before === after || route().name !== "library") return;
+    const typing = document.activeElement?.id === "q", grid = $(".grid");
+    if (typing && grid) grid.innerHTML = visibleRecipes().map(cardHTML).join("");
+    else if (!typing) renderLibrary(false);
   }, 3000);
 }
 
@@ -624,15 +632,19 @@ function bindLibrary() {
 function errorSplash(err) {
   return `<div class="splash"><div><img src="/recipes/static/icons/icon-180.png" alt="">
     <h3>Can't reach Home Assistant</h3><p>${esc(err.message || err)}</p>
-    <button class="btn plain press" onclick="location.reload()">Try again</button></div></div>`;
+    <button class="btn plain press" onclick="location.reload()">Try again</button>
+    ${route().name === "detail" ? `<button class="btn plain press" onclick="location.hash='#/'">Back to recipes</button>` : ""}</div></div>`;
 }
 
 // ------------------------------------------------------------------ detail
 let detailCleanup = [];
-function cleanupDetail() { detailCleanup.forEach((f) => f()); detailCleanup = []; Dev.close(); }
+function cleanupPage() { detailCleanup.forEach((f) => f()); detailCleanup = []; }
+function cleanupDetail() { cleanupPage(); Dev.close(); }
 
 async function renderDetail(id, opts = {}) {
   const app = $("#app");
+  // the recipe already on screen is drawn again: after a photo, while it is being read, and so on
+  const shown = () => app.querySelector(".detail")?.dataset.id === id;
   const cached = (state.recipes || []).find((r) => r.id === id);
   if (cached && !app.querySelector(".detail")) {
     app.innerHTML = `<div class="detail page"><div class="hero">${cached.image_url ? `<img class="poster" src="${esc(cached.image_url)}" alt="">` : genArt(cached.title, true)}<div class="fade"></div></div>
@@ -640,11 +652,16 @@ async function renderDetail(id, opts = {}) {
   }
   let r;
   try { r = opts.data || await api("/" + id); }
-  catch (err) { app.innerHTML = errorSplash(err); return; }
+  catch (err) { if (shown()) toast(err.message); else app.innerHTML = errorSplash(err); return; }
   if (route().id !== id) return;
   state.current = r;
-  window.scrollTo(0, 0);
+  const again = shown() && !opts.slide, y = again ? window.scrollY : 0;
+  cleanupPage();
   app.innerHTML = detailHTML(r);
+  const page = $(".detail");
+  page.dataset.id = id;
+  if (again) page.classList.remove("page"); // no entrance animation for a page that is already there
+  window.scrollTo(0, y);
   if (opts.slide) { const d = $(".detail"); d.classList.remove("page"); d.classList.add(opts.slide > 0 ? "slide-in" : "slide-in-back"); }
   bindDetail(r);
   setupShuffleSwipe();
@@ -1311,6 +1328,17 @@ const Timers = {
     if (!this.list.length) { dock?.remove(); clearInterval(this.tick); this.tick = null; return; }
     if (!dock) { dock = document.createElement("div"); dock.id = "dock"; dock.className = "timer-dock"; document.body.appendChild(dock); }
     const now = Date.now();
+    const ids = this.list.map((t) => t.id).join();
+    if (dock.dataset.ids === ids) { // same timers: only move the clocks, so a tap is never lost
+      this.list.forEach((t) => {
+        const pill = $(`[data-tid="${t.id}"]`, dock), left = (t.end - now) / 1000;
+        pill.classList.toggle("done", left <= 0);
+        $("span", pill).textContent = left <= 0 ? "Done" : clock(left);
+        $("circle + circle", pill).setAttribute("stroke-dasharray", `${(94.2 * Math.max(0, Math.min(1, left / t.seconds))).toFixed(1)} 94.2`);
+      });
+      return;
+    }
+    dock.dataset.ids = ids;
     dock.innerHTML = this.list.map((t) => {
       const left = (t.end - now) / 1000;
       const p = Math.max(0, Math.min(1, left / t.seconds));
@@ -1332,7 +1360,7 @@ function confirmTimerStop() { return window.confirm("Remove this timer from the 
 const WakeLock = {
   lock: null,
   async on() {
-    try { if ("wakeLock" in navigator && !this.lock) { this.lock = await navigator.wakeLock.request("screen"); this.lock.addEventListener("release", () => { this.lock = null; }); } }
+    try { if ("wakeLock" in navigator && !this.lock) { const lock = this.lock = await navigator.wakeLock.request("screen"); lock.addEventListener("release", () => { if (this.lock === lock) this.lock = null; }); } }
     catch { /* not allowed right now */ }
   },
   off() { this.lock?.release().catch(() => {}); this.lock = null; },
@@ -1472,7 +1500,7 @@ function openMoreSheet(r) {
 
 async function retry(r) {
   if (r.restore === "original" && !window.confirm("You changed this recipe. Reading it again replaces your changes. Your version is kept, so you can put it back from the ••• menu. Your tips stay.")) return;
-  await api("/" + r.id + "/retry", { method: "POST" }).catch((err) => toast(err.message));
+  try { await api("/" + r.id + "/retry", { method: "POST" }); } catch (err) { return toast(err.message); }
   toast("Reading recipe again…");
   renderDetail(r.id);
 }
@@ -1532,7 +1560,7 @@ async function restoreRecipe(r) {
 
 async function removeRecipe(r) {
   if (!window.confirm(`Delete “${r.title || "this recipe"}”?`)) return;
-  await api("/" + r.id, { method: "DELETE" }).catch((err) => toast(err.message));
+  try { await api("/" + r.id, { method: "DELETE" }); } catch (err) { return toast(err.message); }
   state.recipes = (state.recipes || []).filter((x) => x.id !== r.id);
   location.hash = "#/";
 }
