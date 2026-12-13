@@ -9,7 +9,7 @@ the preprocessing of captions / transcripts / web text, and the JSON-LD shortcut
 New fixtures: dev/make_golden.py turns a debug.json into a sanitized golden file.
 """
 
-import importlib.util, json, pathlib, sys
+import importlib.util, json, pathlib, re, sys, types, zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "custom_components" / "recipes"
 GOLDEN = pathlib.Path(__file__).resolve().parent / "golden"
@@ -64,6 +64,78 @@ def run(kind, case):
     raise SystemExit(f"unknown kind {kind}")
 
 
+def pure_package(name):
+    """A module that imports a sibling (edit -> parser), without running the package's __init__."""
+    if "recipes_pure" not in sys.modules:
+        pkg = types.ModuleType("recipes_pure")
+        pkg.__path__ = [str(ROOT)]
+        sys.modules["recipes_pure"] = pkg
+    return importlib.import_module(f"recipes_pure.{name}")
+
+
+def edit_cases():
+    """Editing by hand (edit.py) and the amounts in the PDF (pdf.py): (name, got, want)."""
+    edit = pure_package("edit")
+    cups = {"qty": 190, "qty_max": None, "unit": "g", "name": "flour", "note": None, "original": "1½ cups"}
+    item = edit.parse_line("2 tbsp Chinese sesame paste")
+    yield "typed words keep their capitals", [item["qty"], item["unit"], item["name"]], [2, "tbsp", "Chinese sesame paste"]
+    same = edit.parse_line("190 g bread flour, sifted", cups)
+    yield "same amount keeps the source's amount", [same["name"], same["note"], same["original"]], ["bread flour", "sifted", "1½ cups"]
+    yield "a new amount drops it", edit.parse_line("200 g flour", cups)["original"], None
+    typed = edit.parse_line("1 cup soy sauce")
+    yield "typed cups are converted", [typed["qty"], typed["unit"], typed["original"]], [240, "ml", "1 cup"]
+    groups = edit.clean_groups([{"name": " ", "items": [dict(cups), {"line": "  "}]}, {"name": "Empty", "items": []}])
+    yield "untouched items stay, empty ones go", groups, [{"name": None, "items": [cups]}]
+    steps = edit.clean_steps([
+        {"text": "Simmer for 10 minutes.", "alt": True},
+        {"text": "Or bake it.", "alt": True, "label": "Oven", "tip": "Watch it", "timers": [{"seconds": 90}]},
+        {"text": " "},
+    ])
+    yield "steps: timers from the text, first is never an alternative", steps, [
+        {"text": "Simmer for 10 minutes.", "timers": [{"seconds": 600, "label": "Simmer"}]},
+        {"text": "Or bake it.", "timers": [{"seconds": 90, "label": None}], "tip": "Watch it", "label": "Oven", "alt": True},
+    ]
+    yield "no timers when you removed them", edit.clean_steps([{"text": "Rest 5 minutes", "timers": [], "manual_timers": True}])[0], \
+        {"text": "Rest 5 minutes", "timers": [], "manual_timers": True}
+    for bad in ({"title": " "}, {"servings": 0}, {"steps": "x"}, {"steps": [{"text": "a", "timers": [{"seconds": 0}]}]},
+                {"ingredient_groups": [{"items": [{"name": "x", "qty": "2"}]}]}):
+        try:
+            edit.clean_changes(bad)
+            got = "accepted"
+        except ValueError:
+            got = "refused"
+        yield f"invalid {bad}", got, "refused"
+
+    recipe = {"title": "A", "servings": 4, "steps": [{"text": "Fry the tofu until crisp.", "timers": []}], "ingredient_groups": []}
+    yield "nothing changed is no edit", "edited" in edit.mark_edit(recipe, {"title": "A"}, "t1"), False
+    yield "your tips are no edit", "edited" in edit.mark_edit(recipe, {"my_notes": "x"}, "t1"), False
+    changes = edit.mark_edit(recipe, {"steps": [{"text": "Fry the tofu until very crisp.", "timers": [], "tip": "Press it"}]}, "t1")
+    yield "first edit keeps the original", [changes["edited"], changes["versions"]["original"]["steps"]], ["t1", recipe["steps"]]
+    recipe.update(changes)
+    yield "can restore the original", edit.restorable(recipe), "original"
+    fresh = edit.before_reread(recipe, {"title": "B", "steps": [{"text": "Fry the tofu until crisp.", "timers": []}], "ingredient_groups": []})
+    yield "reading again keeps your version and moves the tip", \
+        [fresh["versions"]["mine"]["title"], fresh["steps"][0].get("tip"), fresh["edited"], fresh.get("my_notes")], ["A", "Press it", None, None]
+    other = edit.before_reread(recipe, {"title": "B", "steps": [{"text": "Serve with rice.", "timers": []}]})
+    yield "a tip without a matching step goes to My tips", other["my_notes"], "Press it"
+    recipe.update(fresh)
+    yield "then your version can be put back", edit.restorable(recipe), "mine"
+    recipe.update(edit.restore(recipe, "mine", "t2"))
+    yield "restored", [recipe["title"], recipe["edited"], edit.restorable(recipe)], ["A", "t2", "original"]
+    recipe.update(edit.restore(recipe, "original", "t3"))
+    yield "and back again, the tip stays", [recipe["title"], recipe["steps"][0].get("tip"), edit.restorable(recipe)], ["B", "Press it", "mine"]
+
+    pdf = pure_package("pdf")
+    yield "original amounts scale", [pdf.scale_original(x, 2) for x in ("1½ cups", "1/2 cup", "1 1/2 lb", "2-3 oz")], \
+        ["3 cups", "1 cup", "3 lb", "4-6 oz"]
+    yield "alternative step numbers", pdf.step_numbers([{}, {}, {"alt": True}, {}]), ["1", "2A", "2B", "3"]
+    body = pdf.recipe_pdf({"title": "T", "ingredient_groups": [{"items": [cups]}], "my_notes": "secretnote",
+                           "steps": [{"text": "a", "label": "Oven", "tip": "secrettip"}, {"text": "b", "alt": True}]}, units="original")
+    text = b"".join(zlib.decompress(s) for s in re.findall(rb"/FlateDecode /Length \d+ >>\nstream\n(.*?)\nendstream", body, re.S))
+    yield "PDF: cups, 1A/1B, never your tips", \
+        [b"1\xbd" in text, b"(1A)" in text, b"(OVEN)" in text, b"secret" in text], [True, True, True, False]
+
+
 def main():
     update = "--update" in sys.argv
     failed = total = 0
@@ -83,6 +155,11 @@ def main():
                 print(f"FAIL {label}\n  want {json.dumps(case['expected'], ensure_ascii=False)}\n  got  {json.dumps(got, ensure_ascii=False)}")
         if update:
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
+    for label, got, want in edit_cases():
+        total += 1
+        if got != want:
+            failed += 1
+            print(f"FAIL edit: {label}\n  want {want!r}\n  got  {got!r}")
     print(f"{'updated' if update else 'checked'} {total} golden cases, {failed} failed")
     sys.exit(1 if failed else 0)
 

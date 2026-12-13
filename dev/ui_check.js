@@ -302,6 +302,116 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await page.evaluate(() => { location.hash = '#/'; });
   await page.waitForSelector('.pl-row');
 
+  // editing: typed lines, new and removed rows, alternatives, timers, tips, drag, save
+  page.on('dialog', (d) => d.accept());
+  await page.locator('.grid .card', { hasText: 'Weeknight Chicken Curry' }).first().click();
+  await page.waitForSelector('[data-act="edit"]');
+  const rid = await idOf();
+  const stored = () => page.evaluate(async (id) => {
+    const t = JSON.parse(localStorage.getItem('recipes.auth')).access;
+    return (await fetch('/api/recipes/' + id, { headers: { Authorization: 'Bearer ' + t } })).json();
+  }, rid);
+  await page.click('.ing >> nth=0'); // ticked before editing
+  await page.click('[data-act="edit"]');
+  await page.waitForSelector('.editor [data-line]');
+  await page.waitForTimeout(400);
+  await shot('21-edit');
+  const lines = () => page.$$eval('.editor [data-line]', (e) => e.map((x) => x.value));
+  const start = await lines();
+  await page.locator('.editor [data-line]').first().press('Enter');
+  ok(await page.evaluate(() => document.activeElement.matches('[data-line]') && !document.activeElement.value), 'Return starts a new ingredient');
+  await page.keyboard.type('1 cup Thai basil, torn');
+  await page.waitForFunction(() => document.activeElement.closest('.ed-row').querySelector('.ed-reads').textContent.includes('240 ml'));
+  await shot('22-edit-typing');
+  await page.locator('.editor [data-del]').nth(2).click();
+  ok((await lines()).length === start.length, 'red minus removes an ingredient');
+  await page.click('.ed-undo button');
+  ok((await lines()).length === start.length + 1, 'Undo puts it back');
+  // drag the first ingredient below the second
+  const grip = await page.locator('.editor .ed-grab').first().boundingBox();
+  await page.mouse.move(grip.x + 15, grip.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 15, grip.y + 85, { steps: 8 });
+  await page.mouse.up();
+  ok((await lines())[0] === '1 cup Thai basil, torn', `drag reorders ${(await lines()).slice(0, 2)}`);
+
+  const stepCount = await page.$$eval('.editor [data-step]', (e) => e.length);
+  await page.locator('.editor [data-act="addalt"]').nth(1).click();
+  await page.keyboard.type('Or roast it in the oven for 40 minutes.');
+  await page.locator('.editor [data-label]').first().fill('Stove');
+  await page.locator('.editor [data-label]').nth(1).fill('Oven');
+  await page.waitForFunction(() => [...document.querySelectorAll('.editor .ed-chips')].some((c) => c.textContent.includes('40 min')));
+  ok(true, 'timer found in the typed step');
+  await page.locator('.editor [data-act="addtip"]').first().click();
+  await page.keyboard.type('Use the big pan');
+  await page.locator('.editor [data-timer="new"]').first().click();
+  await page.waitForTimeout(600);
+  await page.click('.sheet [data-p="120"]');
+  await shot('23-edit-timer');
+  await page.click('.sheet [data-ok]');
+  await page.waitForTimeout(500);
+  await page.locator('.editor [data-step]').nth(1).scrollIntoViewIfNeeded();
+  await shot('24-edit-steps');
+  ok((await page.$$eval('.editor .ed-n', (e) => e.map((x) => x.textContent))).includes('2B'), 'alternative is numbered 2A / 2B');
+
+  // the draft survives leaving the editor without Done
+  await page.evaluate(() => { location.hash = '#/'; });
+  await page.waitForSelector('.pl-row');
+  await page.evaluate((id) => { location.hash = '#/r/' + id; }, rid);
+  await page.waitForSelector('[data-act="edit"]');
+  await page.click('[data-act="edit"]');
+  await page.waitForSelector('.editor [data-line]');
+  ok((await lines())[0] === '1 cup Thai basil, torn', 'unsaved changes come back');
+
+  // copy a section from another recipe
+  await page.click('[data-act="copy"]');
+  await page.waitForSelector('.sheet .ed-pick');
+  await page.waitForTimeout(600);
+  await shot('25-copy-pick');
+  await page.locator('.ed-pick', { hasText: "Bart's Curry" }).click();
+  await page.waitForSelector('.sheet [data-pg]');
+  await page.waitForTimeout(600);
+  await page.click('.sheet [data-pg="0"]');
+  await shot('26-copy-parts');
+  const sections = await page.$$eval('.editor [data-group]', (e) => e.length);
+  await page.click('.sheet [data-ok]');
+  await page.waitForTimeout(800);
+  ok((await page.$$eval('.editor [data-group]', (e) => e.length)) === sections + 1, 'a section was copied in');
+  await shot('27-copied');
+
+  await page.click('[data-act="done"]');
+  await page.waitForSelector('.detail .step .seg');
+  let rec = await stored();
+  ok(rec.restore === 'original' && rec.steps.length === stepCount + 1 && rec.steps.some((s) => s.alt), `saved ${rec.restore} ${rec.steps.length}`);
+  ok(rec.ingredient_groups[0].items[0].original === '1 cup' && rec.steps[0].tip === 'Use the big pan' && rec.steps[0].manual_timers, 'typed line parsed, tip and timer kept');
+  ok((await page.$$eval('.ing.done', (e) => e.length)) === 1 && (await page.$eval('.ing.done', (e) => e.textContent)).includes(start[0].split(' ').pop().slice(0, 4)), 'the tick stayed with its line');
+  await page.locator('.step .seg').scrollIntoViewIfNeeded();
+  await page.click('.step .seg [data-alt="1"]');
+  ok((await page.$eval('.step .seg', (s) => s.closest('.step').textContent)).includes('roast it'), 'A/B switch shows the other way');
+  await shot('28-alternative');
+  await page.locator('.units').scrollIntoViewIfNeeded();
+  await page.click('[data-units="original"]');
+  ok((await page.$eval('#ings', (e) => e.querySelector('.qty').textContent)) === '1 cup', 'Original shows cups');
+  await shot('29-original-units');
+  await page.click('[data-units="metric"]');
+  await page.click('[data-act="tips"]');
+  await page.fill('#tips', 'Less salt next time');
+  await page.click('#tips-save');
+  await page.waitForFunction(() => document.querySelector('.notes-box').textContent.includes('Less salt'));
+  await page.waitForTimeout(500);
+  await page.locator('[data-act="tips"]').scrollIntoViewIfNeeded();
+  await shot('30-tips');
+
+  await page.click('[data-act="more"]');
+  await page.waitForTimeout(600);
+  await shot('31-menu');
+  await page.click('[data-m="restore"]');
+  await page.waitForTimeout(900);
+  rec = await stored();
+  ok(rec.restore === 'mine' && rec.steps.length === stepCount && rec.my_notes === 'Less salt next time', `original restored ${rec.restore}`);
+  await page.evaluate(() => { location.hash = '#/'; });
+  await page.waitForSelector('.pl-row');
+
   // wide screen: developer sidebar next to the recipe
   const wide = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: 'dark', baseURL: BASE });
   await wide.addInitScript((r) => localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })), refresh);

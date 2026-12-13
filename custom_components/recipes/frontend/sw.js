@@ -11,6 +11,8 @@ self.addEventListener("install", (event) => {
         "/recipes/",
         `/recipes/static/app.css?v=${VERSION}`,
         `/recipes/static/app.js?v=${VERSION}`,
+        `/recipes/static/edit.css?v=${VERSION}`,
+        `/recipes/static/edit.js?v=${VERSION}`,
         "/recipes/static/icons/icon-180.png",
       ]).catch(() => {})
     ).then(() => self.skipWaiting())

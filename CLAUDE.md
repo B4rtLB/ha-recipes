@@ -18,11 +18,12 @@ Open work is in `TODO.md`.
 | `custom_components/recipes/parser.py` | Lean mode's deterministic part, pure Python: `parse_ingredient` (fractions, ranges, English + Dutch words, cups/oz/lb/fl oz/dl → g, kg, ml, l, density table for flour/sugar/rice, original kept), `convert_text` (°F → °C, inches → cm in steps), `find_timers` / `find_durations` |
 | `custom_components/recipes/preprocess.py` | Lean mode: `prepare()` cuts captions, transcripts and web text to the recipe (strips emoji, hashtags, links, "follow me" lines, cuts to the ingredient and step sections) |
 | `custom_components/recipes/views.py` | HTTP API (`/api/recipes...`), app shell, signed media with Range support, webhook payload parsing, settings (integration options + cookies, admin), developer endpoints (`/api/recipes/<id>/debug`, `/debug/rerun`, `/debug/apply`, admin) |
+| `custom_components/recipes/edit.py` | Editing by hand, pure Python: validates the PATCH body, reads typed ingredient lines (`parse_line`: parser plus typed capitals and the source's amount when the amount is unchanged), keeps versions (`mark_edit`, `before_reread`, `restore`, `carry_tips`) |
 | `custom_components/recipes/store.py` | All recipes in one HA Store (`.storage/recipes.recipes`), media in `/media/recipes/<slug-of-title>-<id>/` (`recipe["folder"]`; renamed when the title changes, never while the pipeline holds `media_lock`) |
-| `custom_components/recipes/pdf.py` | "Share as PDF", pure Python + Pillow: `recipe_pdf` writes the PDF by hand (built-in Helvetica, Windows-1252 only, so emoji are dropped and ⅓ becomes 1/3; no PDF library or font files), dark app look on phone-shaped pages, thumbnail, tappable link to the original (`source_url` strips tracking parameters), amounts scaled to `?servings=` with the same rounding as `formatQty` in `app.js`. Never rating, own notes or developer data. Served by `GET /api/recipes/<id>/pdf` |
+| `custom_components/recipes/pdf.py` | "Share as PDF", pure Python + Pillow: `recipe_pdf` writes the PDF by hand (built-in Helvetica, Windows-1252 only, so emoji are dropped and ⅓ becomes 1/3; no PDF library or font files), dark app look on phone-shaped pages, thumbnail, tappable link to the original (`source_url` strips tracking parameters), amounts scaled to `?servings=` with the same rounding as `formatQty` in `app.js`, cups and ounces with `?units=original`, alternative steps as 2A / 2B (`step_numbers`). Never rating, own tips or developer data. Served by `GET /api/recipes/<id>/pdf` |
 | `custom_components/recipes/config_flow.py` | Setup + options (AI Task, STT, language, transcribe, to-do list, notify) |
 | `custom_components/recipes/const.py` | Keys, `TAG_GROUPS` (order = filter chip order in the app; mirrored in `app.js`) |
-| `custom_components/recipes/frontend/` | The PWA: `index.html`, `app.js` (vanilla JS, no build step), `app.css`, `sw.js`, manifest. Icons are drawn at runtime by `icons.py` |
+| `custom_components/recipes/frontend/` | The PWA: `index.html`, `app.js` (vanilla JS, no build step), `app.css`, `edit.js` + `edit.css` (the editor and copy flow; a classic script that gets its helpers from `app.js`), `sw.js`, manifest. Icons are drawn at runtime by `icons.py` |
 | `shortcuts/build_shortcuts.py` | Builds the iOS shortcuts "Save Recipe" and "Recipe Timer" (sign on a Mac: `shortcuts sign --mode anyone`) |
 | `dev/` | Local test Home Assistant with a fake AI; e2e, UI tests and golden parser tests (`dev/golden/`, see below) |
 
@@ -37,6 +38,18 @@ Open work is in `TODO.md`.
    - **Extraction mode** (option `extraction_mode`, Settings → Extraction; default `classic`, so OpenAI behaves as before). `lean` is for small local models (Ollama): `preprocess.prepare` cuts the material, the short `LEAN_PROMPT` makes the AI return title, description, tags, raw ingredient strings and step text only, and `parser.py` does the amounts, units, metric conversion and timers (`ai.lean_to_full`). A web page with complete JSON-LD (≥ 2 ingredients, ≥ 1 step, in the recipe language) skips the AI for ingredients and steps; only a tiny `TAGS_PROMPT` call picks tags (and a description if the page has none). If that call fails the recipe is still saved. Photos and PDFs always use the full lean prompt (the vision model reads them).
 3. The app loads `/api/recipes`; media URLs are signed (`async_sign_path`), so `<video>`/`<img>` work without headers. They are `/api/recipes/media/<id>/<file>`, whatever the folder is called.
 4. Every run leaves `debug.json` in the media folder: shared input, chosen URL, caption, transcript, web text, JSON-LD, mode, the material (raw) and the prepared material (lean), the prompt sent to the AI, the raw output, timings and errors. It is not in the Store and not served as media.
+
+## Editing
+
+- Edit (chip next to Ingredients, or ••• → Edit recipe) is a full-screen editor in `#app`, not a sheet and not a route. Nothing is saved until Done. The draft is in localStorage and comes back while the recipe is still the one it started from.
+- An ingredient is one typed line ("200 g tofu, cubed"). Untouched items are sent back as they were; only changed lines are parsed (`PATCH` item `{line, was}`, preview via `POST /api/recipes/parse`), so editing never re-converts the rest. Section names, ≡ drag (also between sections), red minus with Undo, Return for the next line.
+- Timers follow the step text until set by hand (`manual_timers`).
+- Data: `steps[]` can have `tip`, `label` and `alt`. `alt` = another way of doing the step before it (5A / 5B), always single steps. On the recipe page it is one step number with a switch (Bart chose this over showing both); the pick is per device. Dragging moves the step with its alternatives.
+- Tips: `my_notes` ("My tips", also editable straight from the recipe page), a per-step `tip`, and `source_notes` ("From the source").
+- Units: "Metric | Original" above the ingredients when an item has `original`; per recipe, per device; the PDF and shopping list follow it. `scaleOriginal` (app.js) and `scale_original` (pdf.py) must stay the same.
+- Copy from another recipe: from the editor, pick a recipe, tick sections and steps; a copy, not a link, optionally scaled to this recipe's servings.
+- Versions (`recipe["versions"]`, never sent to the app; it gets `restore`: "original" | "mine" | null): the first edit keeps the original; "Read recipe again" and the developer view's apply on an edited recipe keep "mine". Step tips move to the matching new step, else to My tips. ••• restores either one.
+- Content edits need status `ready` and a matching `base_updated` (else 409). Ticks are keyed by the line's or step's content, not its position.
 
 ## Settings and developer view
 
@@ -96,6 +109,8 @@ Bart has a Home Assistant backup and allows deploying tested changes. Re-process
 
 ## Gotchas
 
+- In the editor, don't hide or show anything on blur: the button under the finger moves before the tap lands (that is why the "Shows as" line stays until another line is focused).
+- The dev Home Assistant (2026.10) reverts a non-default `server_port` after 5 minutes and exits. Run it on 8123.
 - iOS ignores `overflow: hidden` on the body in standalone mode. `ScrollLock` pins the body (`position: fixed` + negative top) while a sheet is open; code that reads `window.scrollY` must check `ScrollLock.on`.
 - The sheet opens with a spring that overshoots, so it extends 48px below the screen; keep that when changing `.sheet`.
 - `position: fixed` breaks inside an element with a transform. Page transitions use `animation-fill-mode: backwards` for that reason; keep it.

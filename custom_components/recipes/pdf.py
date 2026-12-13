@@ -337,8 +337,59 @@ class Canvas:
 # ------------------------------------------------------------------ the recipe
 
 
-def recipe_pdf(recipe: dict[str, Any], image: bytes | None = None, servings: int | None = None) -> bytes:
-    """The recipe as PDF bytes; amounts are scaled to ``servings`` like in the app."""
+_VULGAR = {"½": 1 / 2, "⅓": 1 / 3, "⅔": 2 / 3, "¼": 1 / 4, "¾": 3 / 4, "⅕": 1 / 5, "⅖": 2 / 5, "⅗": 3 / 5,
+           "⅘": 4 / 5, "⅙": 1 / 6, "⅚": 5 / 6, "⅛": 1 / 8, "⅜": 3 / 8, "⅝": 5 / 8, "⅞": 7 / 8}
+_V = "".join(_VULGAR)
+_NUMBER = re.compile(rf"(?:\d+\s+)?\d+\s*/\s*\d+|\d*\s?[{_V}]|\d+(?:[.,]\d+)?")
+
+
+def _value(token: str) -> float:
+    """Value of "1½", "1 1/2", "3/4" or "1,5"."""
+    token = token.strip()
+    if token[-1] in _VULGAR:
+        return float(token[:-1].strip() or 0) + _VULGAR[token[-1]]
+    if "/" in token:
+        head, _, bottom = token.partition("/")
+        *whole, top = head.split()
+        return float(whole[0] if whole else 0) + float(top) / max(float(bottom), 1)
+    return float(token.replace(",", "."))
+
+
+def scale_original(text: str, factor: float) -> str:
+    """The amount as the source wrote it ("1½ cups"), scaled; same rule as scaleOriginal in app.js."""
+    if factor == 1:
+        return text
+
+    def scaled(match: re.Match[str]) -> str:
+        space = " " if match.group(0)[:1].isspace() else ""
+        return space + format_qty(_value(match.group(0)) * factor, None)
+
+    return _NUMBER.sub(scaled, text)
+
+
+def step_numbers(steps: list[dict[str, Any]]) -> list[str]:
+    """1, 2, 3A, 3B, 4: a step with "alt" is another way of doing the one before it."""
+    blocks: list[list[dict[str, Any]]] = []
+    for step in steps:
+        if step.get("alt") and blocks:
+            blocks[-1].append(step)
+        else:
+            blocks.append([step])
+    return [
+        f"{number}{'ABCDEFGH'[i % 8] if len(block) > 1 else ''}"
+        for number, block in enumerate(blocks, 1)
+        for i in range(len(block))
+    ]
+
+
+def recipe_pdf(
+    recipe: dict[str, Any], image: bytes | None = None, servings: int | None = None, units: str = "metric"
+) -> bytes:
+    """The recipe as PDF bytes; amounts are scaled to ``servings`` like in the app.
+
+    ``units="original"`` writes the source's cups and ounces where there are any. Alternative
+    steps are all printed (5A, 5B). Never your own tips, notes or rating.
+    """
     title = str(recipe.get("title") or "Recipe")
     base = recipe.get("servings") or None
     wanted = servings if base and servings else base
@@ -441,7 +492,10 @@ def recipe_pdf(recipe: dict[str, Any], image: bytes | None = None, servings: int
                 pdf.y += 24
             for item in group["items"]:
                 runs = []
-                if item.get("qty") is not None:
+                source_amount = units == "original" and item.get("original")
+                if source_amount:
+                    runs.append((scale_original(item["original"], factor), 13.5, True, WHITE))
+                elif item.get("qty") is not None:
                     unit = item.get("unit")
                     qty = format_qty(item["qty"] * factor, unit)
                     if item.get("qty_max") is not None:
@@ -453,7 +507,10 @@ def recipe_pdf(recipe: dict[str, Any], image: bytes | None = None, servings: int
                 runs.append((item.get("name"), 13.5, False, WHITE))
                 if item.get("note"):
                     runs.append((f", {item['note']}", 13.5, False, GREY))
-                if item.get("original") and factor == 1:
+                if source_amount and item.get("qty") is not None:
+                    unit = item.get("unit")
+                    runs.append((f"{format_qty(item['qty'] * factor, unit)} {unit or ''}".strip(), 10.5, False, DIM))
+                elif item.get("original") and factor == 1:
                     runs.append((item["original"], 10.5, False, DIM))
                 lines = wrap(runs, CW - 28)
                 height = 18 * len(lines) + 14
@@ -470,14 +527,19 @@ def recipe_pdf(recipe: dict[str, Any], image: bytes | None = None, servings: int
     steps = recipe.get("steps") or []
     if steps:
         heading_block("Steps")
-        for number, step in enumerate(steps, 1):
+        numbers = step_numbers(steps)
+        for index, (number, step) in enumerate(zip(numbers, steps, strict=True), 1):
             lines = wrap([(step.get("text"), 14, False, WHITE)], CW - 36)
+            label = clean(step.get("label")).upper() if number[-1:].isalpha() else ""
             timers = [seconds_label(int(t["seconds"])) for t in step.get("timers") or [] if t.get("seconds")]
-            pdf.ensure(min(21 * len(lines) + (28 if timers else 0) + 18, 300))
+            pdf.ensure(min(21 * len(lines) + (28 if timers else 0) + (16 if label else 0) + 18, 300))
             pdf.y += 8
             pdf.rect(M, pdf.y, 24, 24, ELEV2, radius=12)
-            pdf.text(M + 12 - width(str(number), 11.5, True) / 2, pdf.y + 16, str(number), 11.5, True)
+            pdf.text(M + 12 - width(number, 11.5, True) / 2, pdf.y + 16, number, 11.5, True)
             pdf.y += 2
+            if label:
+                pdf.text(M + 36, pdf.y + 12, label, 9.5, True, GREY)
+                pdf.y += 16
             for parts in lines:
                 pdf.ensure(21)
                 pdf.line(M + 36, pdf.y + 14.5, parts)
@@ -494,7 +556,7 @@ def recipe_pdf(recipe: dict[str, Any], image: bytes | None = None, servings: int
                     x += w + 6
                 pdf.y += 28
             pdf.y += 8
-            if number < len(steps):
+            if index < len(steps):
                 pdf.rect(M + 36, pdf.y, CW - 36, 0.5, SEP)
 
     if recipe.get("source_notes"):

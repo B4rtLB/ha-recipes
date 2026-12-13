@@ -1,0 +1,502 @@
+// Editing a recipe: title, servings, ingredients, steps, timers, alternatives (5A / 5B), tips
+// and copying parts from another recipe. A classic script (no build step); app.js calls
+// RecipeEditor(env) with the helpers it needs.
+//
+// Nothing is saved until Done. The draft is kept in localStorage, so leaving the app (or an
+// accidental swipe back) does not lose it. Ingredients that were not touched are sent back as
+// they were; only changed lines are read again by the server's parser.
+window.RecipeEditor = (env) => {
+  const { $, $$, esc, I, api, toast, openSheet, store, secondsLabel, unitLabel, itemHTML } = env;
+  const LETTERS = "ABCDEFGH";
+  const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 5H7a3 3 0 0 0-3 3v9"/></svg>';
+
+  let recipe = null, draft = null, initial = "", root = null, seq = 0, undoTimer = null;
+  const key = () => "k" + Date.now().toString(36) + (++seq);
+
+  // ---------------------------------------------------------------- the draft
+
+  // An amount exactly as the parser reads it back ("1½", "0.33"), never rounded for display.
+  function exact(q) {
+    const whole = Math.floor(q), rest = q - whole;
+    const frac = [[0.5, "½"], [0.25, "¼"], [0.75, "¾"], [0.333, "⅓"], [0.667, "⅔"], [0.125, "⅛"]].find(([v]) => Math.abs(rest - v) < 0.0006);
+    if (frac) return (whole || "") + frac[1];
+    return String(Math.round(q * 1000) / 1000);
+  }
+  function lineOf(it) {
+    let amount = "";
+    if (it.qty != null) amount = exact(it.qty) + (it.qty_max != null ? "–" + exact(it.qty_max) : "");
+    const unit = it.unit ? unitLabel(it.unit, it.qty_max ?? it.qty) : "";
+    return [amount, unit, it.name].filter(Boolean).join(" ") + (it.note ? ", " + it.note : "");
+  }
+  const newItem = (was = null) => ({ k: key(), was, line: was ? lineOf(was) : "", read: was });
+  const newStep = (s = {}) => ({
+    k: key(), text: s.text || "", tip: s.tip || "", label: s.label || "", alt: !!s.alt,
+    timers: (s.timers || []).map((t) => ({ ...t })), manual: !!s.manual_timers, auto: false,
+    orig: { text: s.text || "", timers: (s.timers || []).map((t) => ({ ...t })) },
+  });
+
+  function draftFrom(r) {
+    return {
+      base: r.updated, title: r.title || "", servings: r.servings || null, myTips: r.my_notes || "", sourceTips: r.source_notes || "",
+      groups: (r.ingredient_groups || []).map((g) => ({ k: key(), name: g.name || "", items: g.items.map(newItem) })),
+      steps: (r.steps || []).map(newStep),
+    };
+  }
+
+  // What Done sends; also used to see whether anything changed.
+  function payload(d) {
+    return {
+      title: d.title.trim(), servings: d.servings, my_notes: d.myTips.trim(), source_notes: d.sourceTips.trim(),
+      ingredient_groups: d.groups.map((g) => ({
+        name: g.name.trim() || null,
+        items: g.items.filter((i) => i.line.trim()).map((i) => (i.was && i.line === lineOf(i.was) ? i.was : { line: i.line.trim(), was: i.was })),
+      })).filter((g) => g.items.length),
+      steps: d.steps.filter((s) => s.text.trim()).map((s) => ({
+        text: s.text.trim(), tip: s.tip.trim(), label: s.label.trim(), alt: s.alt,
+        manual_timers: s.manual, ...(s.auto ? {} : { timers: s.timers }),
+      })),
+    };
+  }
+  const dirty = () => JSON.stringify(payload(draft)) !== initial;
+  const draftKey = () => "draft." + recipe.id;
+  // kept with the state it started from: it only comes back while the recipe is still that
+  function remember() { if (dirty()) store.set(draftKey(), { draft, initial }); else forget(); }
+  const forget = () => { try { localStorage.removeItem("recipes." + draftKey()); } catch { /* ignore */ } };
+
+  // steps as blocks: an "alt" step belongs to the block of the step before it
+  function blocks() {
+    const out = [];
+    draft.steps.forEach((s) => { if (s.alt && out.length) out.at(-1).push(s); else out.push([s]); });
+    return out;
+  }
+  const findStep = (k) => draft.steps.find((s) => s.k === k);
+  const findItem = (k) => { for (const g of draft.groups) { const i = g.items.find((x) => x.k === k); if (i) return [g, i]; } return []; };
+
+  // ---------------------------------------------------------------- markup
+
+  const remove = `<button class="ed-del" data-del aria-label="Remove"><i></i></button>`;
+  const grab = `<span class="ed-grab" aria-label="Drag to reorder" role="button">≡</span>`;
+  const reads = (it) => !it.line.trim() ? "Type it like you would write it: 200 g tofu, cubed"
+    : it.read ? "Shows as " + itemHTML(it.read) : "Reading…";
+  const itemRow = (it) => `<div class="ed-row" data-item="${it.k}">${remove}<div class="ed-main">
+      <input value="${esc(it.line)}" data-line enterkeyhint="next" autocomplete="off" aria-label="Ingredient">
+      <div class="ed-reads">${reads(it)}</div></div>${grab}</div>`;
+  const groupHTML = (g) => `<div class="ed-group" data-group="${g.k}">
+      <div class="ed-ghead"><input value="${esc(g.name)}" placeholder="Section name (optional)" data-gname autocomplete="off" aria-label="Section name">
+        <button data-gmenu aria-label="Section options">${I.more}</button></div>
+      <div class="ed-list" data-items>${g.items.map(itemRow).join("")}</div>
+      <button class="ed-add" data-act="additem">${I.plus}Add ingredient</button></div>`;
+
+  const timerChips = (s) => s.timers.map((t, i) => `<button class="ed-chip" data-timer="${i}">${I.timer}${esc(secondsLabel(t.seconds))}</button>`).join("");
+  const stepChips = (s) => `${timerChips(s)}<button class="ed-chip ghost" data-timer="new">+ Timer</button>
+      ${s.showTip || s.tip ? "" : '<button class="ed-chip ghost" data-act="addtip">+ Tip</button>'}<button class="ed-chip ghost" data-act="addalt">+ Alternative</button>`;
+  const stepRow = (s, number, many, first) => `<div class="ed-row" data-step="${s.k}">${remove}<span class="ed-n">${number}</span><div class="ed-main">
+      ${many ? `<input class="ed-label" value="${esc(s.label)}" data-label placeholder="Name this way, e.g. ${first ? "Oven" : "Air fryer"}" autocomplete="off" aria-label="Name of this alternative">` : ""}
+      <textarea rows="1" data-text placeholder="What happens in this step?" aria-label="Step ${number}">${esc(s.text)}</textarea>
+      ${s.showTip || s.tip ? `<div class="ed-tip"><span>My tip</span><textarea rows="1" data-tip placeholder="Something to remember here" aria-label="Tip">${esc(s.tip)}</textarea></div>` : ""}
+      <div class="ed-chips">${stepChips(s)}</div></div>${first ? grab : '<span class="ed-grab off"></span>'}</div>`;
+  const stepsHTML = () => blocks().map((b, i) => `<div class="ed-block">${b.map((s, j) =>
+    stepRow(s, (i + 1) + (b.length > 1 ? LETTERS[j % 8] : ""), b.length > 1, j === 0)).join("")}</div>`).join("");
+
+  function html() {
+    return `<div class="ed-bar glass dense"><button class="ed-pill press" data-act="cancel">Cancel</button><b>Edit recipe</b><button class="ed-pill go press" data-act="done">Done</button></div>
+      <div class="ed-body">
+        <div class="ed-lbl">Title</div><input class="field" data-title value="${esc(draft.title)}" aria-label="Title" autocomplete="off">
+        <div class="ed-serv"><span>Amounts are for</span><div class="stepper glass"><button class="press" data-serv="-1" aria-label="Fewer servings">${I.minus}</button>
+          <span id="ed-serv">${servingsLabel()}</span><button class="press" data-serv="1" aria-label="More servings">${I.plus}</button></div></div>
+        <h2>Ingredients</h2>
+        <div id="ed-groups">${draft.groups.map(groupHTML).join("")}</div>
+        <div class="ed-more"><button class="ed-add" data-act="addgroup">${I.plus}Add section</button>
+          <button class="ed-add" data-act="copy">${ICON_COPY}Copy from another recipe</button></div>
+        <h2>Steps</h2>
+        <div data-steps>${stepsHTML()}</div>
+        <button class="ed-add" data-act="addstep">${I.plus}Add step</button>
+        <h2>Tips</h2>
+        <div class="ed-lbl">My tips</div><textarea class="field" rows="3" data-my aria-label="My tips">${esc(draft.myTips)}</textarea>
+        <div class="ed-lbl">From the source</div><textarea class="field" rows="3" data-src aria-label="Tips from the source">${esc(draft.sourceTips)}</textarea>
+      </div>
+      <div class="ed-undo" hidden><span></span><button>Undo</button></div>`;
+  }
+  const servingsLabel = () => draft.servings ? `${draft.servings} serving${draft.servings === 1 ? "" : "s"}` : "– servings";
+
+  function grow(t) { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; }
+  function paint() {
+    const y = window.scrollY;
+    root.innerHTML = html();
+    $$("textarea[data-text], textarea[data-tip]", root).forEach(grow);
+    window.scrollTo(0, y);
+  }
+  function paintSteps() {
+    const box = $("[data-steps]", root);
+    box.innerHTML = stepsHTML();
+    $$("textarea", box).forEach(grow);
+  }
+  const flash = (keys) => {
+    const els = keys.map((k) => $(`[data-item="${k}"], [data-step="${k}"], [data-group="${k}"]`, root)).filter(Boolean);
+    els.forEach((e) => e.classList.add("ed-flash"));
+    els[0]?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
+  function undoBar(message) {
+    const before = JSON.stringify(draft);
+    return (change) => {
+      change();
+      paint(); remember();
+      const bar = $(".ed-undo", root);
+      $("span", bar).textContent = message;
+      bar.hidden = false;
+      $("button", bar).onclick = () => { draft = JSON.parse(before); paint(); remember(); };
+      clearTimeout(undoTimer);
+      undoTimer = setTimeout(() => { if (bar.isConnected) bar.hidden = true; }, 5000);
+    };
+  }
+
+  // ---------------------------------------------------------------- reading typed text (server)
+
+  const pending = new Map();
+  function later(id, ms, fn) { clearTimeout(pending.get(id)); pending.set(id, setTimeout(fn, ms)); }
+
+  async function readLine(item, row) {
+    const line = item.line;
+    if (item.was && line === lineOf(item.was)) item.read = item.was;
+    else if (line.trim()) {
+      try { item.read = (await api("/parse", { method: "POST", body: { lines: [{ line, was: item.was }] } })).items[0]; }
+      catch { item.read = null; }
+    }
+    if (item.line !== line || !row.isConnected) return;
+    $(".ed-reads", row).innerHTML = reads(item);
+  }
+
+  // Timers follow the text of a step until you set them yourself.
+  async function readTimers(step) {
+    if (step.manual) return;
+    const text = step.text;
+    if (text.trim() === step.orig.text) { step.timers = step.orig.timers.map((t) => ({ ...t })); step.auto = false; }
+    else {
+      step.auto = true;
+      try { step.timers = (await api("/parse", { method: "POST", body: { texts: [text] } })).timers[0] || []; }
+      catch { return; }
+    }
+    if (step.text !== text) return;
+    const row = root.isConnected && $(`[data-step="${step.k}"]`, root);
+    if (row) $(".ed-chips", row).innerHTML = stepChips(step);
+    remember();
+  }
+
+  // ---------------------------------------------------------------- sheets
+
+  function timerSheet(step, index) {
+    const isNew = index === "new";
+    let seconds = isNew ? 300 : step.timers[index].seconds;
+    openSheet(`<h3>${isNew ? "Add timer" : "Change timer"}</h3>
+      <div class="ed-big"><button class="press" data-d="-1" aria-label="Less">−</button><strong></strong><button class="press" data-d="1" aria-label="More">+</button></div>
+      <div class="ed-presets">${[30, 60, 120, 300, 600, 900, 1200, 1800, 3600].map((s) => `<button class="ed-chip" data-p="${s}">${esc(secondsLabel(s))}</button>`).join("")}</div>
+      <div class="actions">${isNew ? "" : '<button class="btn danger press" data-rm>Remove</button>'}<button class="btn primary press" data-ok>${isNew ? "Add" : "Save"}</button></div>`,
+    (sh, close) => {
+      const show = () => { $("strong", sh).textContent = secondsLabel(seconds); };
+      show();
+      $$("[data-d]", sh).forEach((b) => b.onclick = () => {
+        const d = Number(b.dataset.d);
+        const size = seconds < 120 || (seconds === 120 && d < 0) ? 30 : seconds < 900 || (seconds === 900 && d < 0) ? 60 : 300;
+        seconds = Math.max(10, Math.min(48 * 3600, seconds + d * size));
+        show();
+      });
+      $$("[data-p]", sh).forEach((b) => b.onclick = () => { seconds = Number(b.dataset.p); show(); });
+      const done = () => { step.manual = true; step.auto = false; close(); paintSteps(); remember(); };
+      $("[data-ok]", sh).onclick = () => {
+        if (isNew) { if (step.timers.length >= 6) return toast("Six timers is the most for one step"); step.timers.push({ seconds, label: null }); }
+        else step.timers[index] = { ...step.timers[index], seconds };
+        done();
+      };
+      $("[data-rm]", sh)?.addEventListener("click", () => { step.timers.splice(index, 1); done(); });
+    });
+  }
+
+  function groupSheet(group) {
+    const i = draft.groups.indexOf(group);
+    openSheet(`<div class="menu">
+      ${i > 0 ? '<button data-m="up">↑&nbsp; Move section up</button>' : ""}
+      ${i < draft.groups.length - 1 ? '<button data-m="down">↓&nbsp; Move section down</button>' : ""}
+      <button data-m="del" class="danger">${I.trash}Delete section</button></div>`,
+    (sh, close) => $$("[data-m]", sh).forEach((b) => b.onclick = () => {
+      const m = b.dataset.m;
+      close();
+      const change = () => {
+        draft.groups.splice(i, 1);
+        if (m === "up") draft.groups.splice(i - 1, 0, group);
+        if (m === "down") draft.groups.splice(i + 1, 0, group);
+      };
+      if (m === "del") undoBar("Section removed")(change);
+      else { change(); paint(); remember(); }
+    }));
+  }
+
+  // Copy: pick a recipe, then the sections and steps to take along.
+  function copySheet() {
+    const others = env.recipes().filter((r) => r.status === "ready" && r.id !== recipe.id);
+    openSheet(`<h3>Copy from…</h3>
+      <input class="field" type="search" placeholder="Search recipes" autocomplete="off" style="margin:8px 0">
+      <div>${others.map((r) => `<button class="ed-pick" data-id="${r.id}">${r.image_url ? `<img src="${esc(r.image_url)}" alt="" loading="lazy">` : "<span></span>"}<b>${esc(r.title || "Untitled")}</b></button>`).join("")
+        || '<p class="hint">No other recipes yet.</p>'}</div>`,
+    (sh) => {
+      $("input", sh).oninput = (e) => {
+        const q = e.target.value.trim().toLowerCase();
+        $$("[data-id]", sh).forEach((b) => { b.hidden = !b.textContent.toLowerCase().includes(q); });
+      };
+      $$("[data-id]", sh).forEach((b) => b.onclick = async () => {
+        try { partsSheet(await api("/" + b.dataset.id)); } catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  function partsSheet(source) {
+    const groups = source.ingredient_groups || [];
+    const stepBlocks = [];
+    (source.steps || []).forEach((s) => { if (s.alt && stepBlocks.length) stepBlocks.at(-1).push(s); else stepBlocks.push([s]); });
+    const factor = draft.servings && source.servings ? draft.servings / source.servings : 1;
+    const check = `<span class="check">${I.check}</span>`;
+    openSheet(`<h3>${esc(source.title || "Recipe")}</h3><p class="hint">Tick what you want in “${esc(draft.title)}”.</p>
+      ${groups.length ? `<div class="sub-h">Ingredients</div><ul class="ingredients ed-parts">${groups.map((g, i) =>
+        `<li class="ing" data-pg="${i}">${check}<span class="txt">${esc(g.name || "Ingredients")}<small>${esc(g.items.map((x) => x.name).join(", "))}</small></span></li>`).join("")}</ul>` : ""}
+      ${stepBlocks.length ? `<div class="sub-h">Steps</div><ul class="ingredients ed-parts">${stepBlocks.map((b, i) =>
+        `<li class="ing" data-ps="${i}">${check}<span class="txt">${b.map((s) => esc(s.text)).join("<small>or</small>")}</span></li>`).join("")}</ul>` : ""}
+      ${factor !== 1 ? `<div class="sub-h">Amounts</div><div class="seg"><button class="on" data-sc="1">Scale to ${draft.servings} servings</button><button data-sc="0">Keep as written (${source.servings})</button></div>` : ""}
+      <div class="actions"><button class="btn primary press" data-ok disabled>Nothing selected</button></div>`,
+    (sh, close) => {
+      let scale = factor !== 1;
+      const ok = $("[data-ok]", sh);
+      const count = () => {
+        const g = $$("[data-pg].done", sh).length, s = $$("[data-ps].done", sh).length;
+        ok.disabled = !g && !s;
+        ok.textContent = g || s ? "Copy " + [g && `${g} section${g > 1 ? "s" : ""}`, s && `${s} step${s > 1 ? "s" : ""}`].filter(Boolean).join(" and ") : "Nothing selected";
+      };
+      $$("li.ing", sh).forEach((li) => li.onclick = () => { li.classList.toggle("done"); count(); });
+      $$("[data-sc]", sh).forEach((b) => b.onclick = () => { scale = b.dataset.sc === "1"; $$("[data-sc]", sh).forEach((x) => x.classList.toggle("on", x === b)); });
+      ok.onclick = () => {
+        const added = [];
+        const scaled = (it) => {
+          if (!scale || it.qty == null) return { ...it };
+          const times = (v) => (v == null ? null : Math.round(v * factor * 100) / 100);
+          return { ...it, qty: times(it.qty), qty_max: times(it.qty_max), original: it.original ? env.scaleOriginal(it.original, factor) : null };
+        };
+        $$("[data-pg].done", sh).forEach((li) => {
+          const g = groups[li.dataset.pg];
+          const name = g.name || (draft.groups.length ? source.title || "" : "");
+          const group = { k: key(), name, items: g.items.map((it) => newItem(scaled(it))) };
+          draft.groups.push(group);
+          added.push(group.k);
+        });
+        $$("[data-ps].done", sh).forEach((li) => stepBlocks[li.dataset.ps].forEach((s) => {
+          const step = newStep(s);
+          step.manual = true; // keep its timers as they are
+          draft.steps.push(step);
+          added.push(step.k);
+        }));
+        close();
+        paint(); remember();
+        setTimeout(() => flash(added), 450); // after the page is unpinned
+        toast("Copied. Nothing is saved until Done.");
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------- events
+
+  function addItem(groupEl, after = null) {
+    const group = draft.groups.find((g) => g.k === groupEl.dataset.group);
+    const item = newItem();
+    group.items.splice(after ? group.items.findIndex((i) => i.k === after.dataset.item) + 1 : group.items.length, 0, item);
+    // inserted, not repainted: the keyboard stays up on the phone
+    if (after) after.insertAdjacentHTML("afterend", itemRow(item));
+    else $("[data-items]", groupEl).insertAdjacentHTML("beforeend", itemRow(item));
+    $(`[data-item="${item.k}"] input`, groupEl).focus();
+  }
+
+  function removeRow(row) {
+    if (row.dataset.item) {
+      const [group, item] = findItem(row.dataset.item);
+      undoBar("Ingredient removed")(() => { group.items.splice(group.items.indexOf(item), 1); });
+    } else {
+      const step = findStep(row.dataset.step);
+      undoBar("Step removed")(() => {
+        const i = draft.steps.indexOf(step);
+        if (!step.alt && draft.steps[i + 1]?.alt) draft.steps[i + 1].alt = false; // 5B becomes step 5
+        draft.steps.splice(i, 1);
+      });
+    }
+  }
+
+  function onClick(e) {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const act = b.dataset.act;
+    const row = b.closest(".ed-row");
+    if (b.hasAttribute("data-del")) return removeRow(row);
+    if (b.dataset.timer != null) return timerSheet(findStep(row.dataset.step), b.dataset.timer === "new" ? "new" : Number(b.dataset.timer));
+    if (b.dataset.serv) {
+      draft.servings = Math.max(1, Math.min(99, Math.round(draft.servings || 0) + Number(b.dataset.serv)));
+      $("#ed-serv", root).textContent = servingsLabel();
+      return remember();
+    }
+    if (b.hasAttribute("data-gmenu")) return groupSheet(draft.groups.find((g) => g.k === b.closest("[data-group]").dataset.group));
+    if (act === "additem") return addItem(b.closest("[data-group]"));
+    if (act === "addgroup") {
+      const group = { k: key(), name: "", items: [] };
+      draft.groups.push(group);
+      $("#ed-groups", root).insertAdjacentHTML("beforeend", groupHTML(group));
+      return $(`[data-group="${group.k}"] [data-gname]`, root).focus();
+    }
+    if (act === "addstep") {
+      const step = newStep();
+      step.auto = true;
+      draft.steps.push(step);
+      paintSteps();
+      return $(`[data-step="${step.k}"] [data-text]`, root).focus();
+    }
+    if (act === "addalt") {
+      const step = findStep(row.dataset.step);
+      let i = draft.steps.indexOf(step) + 1;
+      while (draft.steps[i]?.alt) i++;
+      const other = newStep({ alt: true });
+      other.auto = true;
+      draft.steps.splice(i, 0, other);
+      paintSteps();
+      return $(`[data-step="${other.k}"] [data-text]`, root).focus();
+    }
+    if (act === "addtip") {
+      findStep(row.dataset.step).showTip = true;
+      paintSteps();
+      return $(`[data-step="${row.dataset.step}"] [data-tip]`, root).focus();
+    }
+    if (act === "copy") return copySheet();
+    if (act === "cancel") {
+      if (dirty() && !window.confirm("Discard your changes?")) return;
+      forget();
+      return env.onClose(recipe);
+    }
+    if (act === "done") return save(b);
+  }
+
+  function onInput(e) {
+    const t = e.target, d = t.dataset;
+    const row = t.closest(".ed-row");
+    if (d.line != null) {
+      const [, item] = findItem(row.dataset.item);
+      item.line = t.value; item.read = null;
+      $(".ed-reads", row).innerHTML = reads(item);
+      later(item.k, 350, () => readLine(item, row));
+    } else if (d.gname != null) draft.groups.find((g) => g.k === t.closest("[data-group]").dataset.group).name = t.value;
+    else if (d.text != null) { const s = findStep(row.dataset.step); s.text = t.value; grow(t); later(s.k, 500, () => readTimers(s)); }
+    else if (d.tip != null) { findStep(row.dataset.step).tip = t.value; grow(t); }
+    else if (d.label != null) findStep(row.dataset.step).label = t.value;
+    else if (d.title != null) draft.title = t.value;
+    else if (d.my != null) draft.myTips = t.value;
+    else if (d.src != null) draft.sourceTips = t.value;
+    remember();
+  }
+
+  function onFocus(e) {
+    if (e.target.dataset.line == null) return;
+    $$(".ed-row.on", root).forEach((r) => r.classList.remove("on"));
+    e.target.closest(".ed-row").classList.add("on");
+  }
+
+  function onKey(e) {
+    const t = e.target;
+    if (t.dataset.line == null) return;
+    const row = t.closest(".ed-row");
+    if (e.key === "Enter") { e.preventDefault(); addItem(t.closest("[data-group]"), row); }
+    else if (e.key === "Backspace" && !t.value) {
+      e.preventDefault();
+      const prev = row.previousElementSibling;
+      const [group, item] = findItem(row.dataset.item);
+      group.items.splice(group.items.indexOf(item), 1);
+      prev?.querySelector("input").focus();
+      row.remove();
+      remember();
+    }
+  }
+
+  // Drag the ≡ handle. An ingredient can move to another section; steps move with their alternatives.
+  function onDrag(e) {
+    const handle = e.target.closest(".ed-grab:not(.off)");
+    if (!handle) return;
+    e.preventDefault();
+    document.activeElement?.blur();
+    const row = handle.closest(".ed-row");
+    const isItem = !!row.dataset.item;
+    const moving = isItem ? row : row.closest(".ed-block");
+    moving.classList.add("ed-dragging");
+    let y = e.clientY;
+    const place = () => {
+      const lists = isItem ? $$("[data-items]", root) : $$("[data-steps]", root);
+      let list = null, best = Infinity;
+      lists.forEach((l) => {
+        const box = l.getBoundingClientRect();
+        const dist = y < box.top ? box.top - y : y > box.bottom ? y - box.bottom : 0;
+        if (dist < best) { best = dist; list = l; }
+      });
+      const next = [...list.children].filter((c) => c !== moving).find((c) => { const box = c.getBoundingClientRect(); return y < box.top + box.height / 2; }) || null;
+      if (moving.parentNode !== list || moving.nextElementSibling !== next) list.insertBefore(moving, next);
+    };
+    const scroll = setInterval(() => {
+      const step = y < 120 ? -12 : y > window.innerHeight - 100 ? 12 : 0;
+      if (step) { window.scrollBy(0, step); place(); }
+    }, 16);
+    const move = (ev) => { y = ev.clientY; place(); };
+    const end = () => {
+      clearInterval(scroll);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      if (isItem) {
+        const all = new Map(draft.groups.flatMap((g) => g.items).map((i) => [i.k, i]));
+        draft.groups.forEach((g) => { g.items = $$(`[data-group="${g.k}"] [data-item]`, root).map((el) => all.get(el.dataset.item)); });
+      } else draft.steps = $$("[data-step]", root).map((el) => findStep(el.dataset.step));
+      paint(); remember();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  }
+
+  async function save(button) {
+    const body = payload(draft);
+    if (!body.title) return toast("A recipe needs a title");
+    if (!dirty()) { forget(); return env.onClose(recipe); }
+    button.disabled = true;
+    try {
+      const saved = await api("/" + recipe.id, { method: "PATCH", body: { ...body, base_updated: draft.base } });
+      forget();
+      env.onSaved(saved);
+      toast("Saved");
+    } catch (err) { button.disabled = false; toast(err.message); }
+  }
+
+  // ---------------------------------------------------------------- open
+
+  return {
+    lineOf,
+    open(r, container, { copy = false } = {}) {
+      recipe = r;
+      draft = draftFrom(r);
+      initial = JSON.stringify(payload(draft));
+      const saved = store.get(draftKey(), null);
+      const restored = saved?.initial === initial;
+      if (restored) draft = { ...saved.draft, base: r.updated }; else forget();
+      // its own element, so the listeners go when the page is replaced
+      root = document.createElement("div");
+      root.className = "editor page";
+      container.replaceChildren(root);
+      window.scrollTo(0, 0);
+      paint();
+      root.addEventListener("click", onClick);
+      root.addEventListener("input", onInput);
+      root.addEventListener("keydown", onKey);
+      root.addEventListener("focusin", onFocus);
+      root.addEventListener("pointerdown", onDrag);
+      if (restored) toast("Your unsaved changes are back");
+      if (copy) copySheet();
+    },
+  };
+};

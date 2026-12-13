@@ -48,6 +48,9 @@ const I = {
   pot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z"/><path d="M2 10h2M20 10h2M9 3.5c0 1.5 1 1.5 1 3M13 3.5c0 1.5 1 1.5 1 3"/></svg>',
   photo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 15l-5-4.5L7 19"/></svg>',
   cart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2.5l2.2 10.5a1.5 1.5 0 0 0 1.5 1.2h7.9a1.5 1.5 0 0 0 1.5-1.1L20.5 8H6.3"/><circle cx="10" cy="20" r="1.3"/><circle cx="17" cy="20" r="1.3"/></svg>',
+  pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 5H7a3 3 0 0 0-3 3v9"/></svg>',
+  undo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-4"/></svg>',
   code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5"/></svg>',
   tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7a1 1 0 0 1 .7.3l7.6 7.6a1.5 1.5 0 0 1 0 2.1l-6.2 6.2a1.5 1.5 0 0 1-2.1 0L3.8 12.9a1 1 0 0 1-.3-.7z"/><circle cx="8.3" cy="8.3" r="1.4" fill="currentColor"/></svg>',
   shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.5c5 0 6 10 11 10H21M3 17h3.5c1.8 0 3-1 4-2.2M13.5 9.2C14.5 8 15.7 7 17.5 7H21M18.5 4L21.5 7l-3 3M18.5 14l3 3-3 3"/></svg>',
@@ -723,40 +726,84 @@ function heroHTML(r) {
   return `<div class="hero square no-media">${genArt(r.title, true)}<div class="fade"></div>${r.status === "ready" ? `<button class="chip glass press hero-add" data-act="addphoto">${I.camera}<span>Add photo</span></button>` : ""}</div>`;
 }
 
+// Ticks belong to the line or step itself, not to its position, so they survive editing.
+function contentKeys(values) {
+  const seen = {};
+  return values.map((v) => { const k = JSON.stringify(v); seen[k] = (seen[k] || 0) + 1; return k + "#" + seen[k]; });
+}
+function ingredientRows(r) {
+  const flat = (r.ingredient_groups || []).flatMap((g) => g.items);
+  const keys = contentKeys(flat.map((it) => [it.name, it.unit, it.qty, it.note]));
+  return new Map(flat.map((it, i) => [it, keys[i]]));
+}
+// Steps as blocks: an "alt" step is another way of doing the one before it (5A / 5B).
+function stepBlocks(r) {
+  const out = [];
+  (r.steps || []).forEach((s) => { if (s.alt && out.length) out.at(-1).push(s); else out.push([s]); });
+  return out;
+}
+
+// "Original" shows the amounts as the source wrote them (cups, ounces) where there are any.
+const unitsMode = (r) => store.get("units." + r.id, "metric");
+const hasOriginal = (r) => (r.ingredient_groups || []).some((g) => g.items.some((it) => it.original));
+const VULGAR = { "½": 1 / 2, "⅓": 1 / 3, "⅔": 2 / 3, "¼": 1 / 4, "¾": 3 / 4, "⅕": 1 / 5, "⅖": 2 / 5, "⅗": 3 / 5, "⅘": 4 / 5, "⅙": 1 / 6, "⅚": 5 / 6, "⅛": 1 / 8, "⅜": 3 / 8, "⅝": 5 / 8, "⅞": 7 / 8 };
+const V = Object.keys(VULGAR).join("");
+const NUMBER = new RegExp(`(?:\\d+\\s+)?\\d+\\s*/\\s*\\d+|\\d*\\s?[${V}]|\\d+(?:[.,]\\d+)?`, "g");
+function numberValue(token) {
+  token = token.trim();
+  const last = token.slice(-1);
+  if (VULGAR[last]) return Number(token.slice(0, -1).trim() || 0) + VULGAR[last];
+  if (token.includes("/")) {
+    const [head, bottom] = token.split("/");
+    const parts = head.trim().split(/\s+/);
+    const top = Number(parts.pop());
+    return Number(parts[0] || 0) + top / Math.max(Number(bottom), 1);
+  }
+  return Number(token.replace(",", "."));
+}
+// Same rule as scale_original in pdf.py.
+function scaleOriginal(text, factor) {
+  if (factor === 1) return text;
+  return text.replace(NUMBER, (m) => (/^\s/.test(m) ? " " : "") + formatQty(numberValue(m) * factor, null));
+}
+
+function metricAmount(it, factor) {
+  if (it.qty == null) return "";
+  let qty = formatQty(it.qty * factor, it.unit);
+  if (it.qty_max != null) qty += "–" + formatQty(it.qty_max * factor, it.unit);
+  if (it.unit) qty += " " + unitLabel(it.unit, (it.qty_max ?? it.qty) * factor);
+  return qty;
+}
+function ingredientHTML(it, factor = 1, units = "metric") {
+  const source = units === "original" && it.original;
+  const qty = source ? scaleOriginal(it.original, factor) : metricAmount(it, factor);
+  const small = source ? metricAmount(it, factor) : factor === 1 ? it.original : "";
+  return `${qty ? `<span class="qty">${esc(qty)}</span> ` : ""}${esc(it.name)}${it.note ? `<span class="note">, ${esc(it.note)}</span>` : ""}${small ? ` <span class="orig">${esc(small)}</span>` : ""}`;
+}
+
 function ingredientsHTML(r, factor) {
   const checked = new Set(store.get("checked." + r.id, []));
-  return (r.ingredient_groups || []).map((g, gi) => `
+  const keys = ingredientRows(r), units = unitsMode(r);
+  return (r.ingredient_groups || []).map((g) => `
     ${g.name ? `<div class="group-name">${esc(g.name)}</div>` : ""}
-    <ul class="ingredients">${g.items.map((it, ii) => {
-      const key = gi + "." + ii;
-      let qty = "";
-      if (it.qty != null) {
-        qty = formatQty(it.qty * factor, it.unit);
-        if (it.qty_max != null) qty += "–" + formatQty(it.qty_max * factor, it.unit);
-        if (it.unit) qty += " " + esc(unitLabel(it.unit, (it.qty_max ?? it.qty) * factor));
-      }
-      const orig = it.original && factor === 1 ? ` <span class="orig">${esc(it.original)}</span>` : "";
-      return `<li class="ing ${checked.has(key) ? "done" : ""}" data-ing="${key}">
+    <ul class="ingredients">${g.items.map((it) => {
+      const key = keys.get(it);
+      return `<li class="ing ${checked.has(key) ? "done" : ""}" data-ing="${esc(key)}">
         <span class="check">${I.check}</span>
-        <span class="txt">${qty ? `<span class="qty">${qty}</span> ` : ""}${esc(it.name)}${it.note ? `<span class="note">, ${esc(it.note)}</span>` : ""}${orig}</span></li>`;
+        <span class="txt">${ingredientHTML(it, factor, units)}</span></li>`;
     }).join("")}</ul>`).join("");
 }
 
-function ingredientText(it, factor) {
-  let qty = "";
-  if (it.qty != null) {
-    qty = formatQty(it.qty * factor, it.unit);
-    if (it.qty_max != null) qty += "–" + formatQty(it.qty_max * factor, it.unit);
-    if (it.unit) qty += " " + unitLabel(it.unit, (it.qty_max ?? it.qty) * factor);
-  }
+function ingredientText(it, factor, units = "metric") {
+  const qty = units === "original" && it.original ? scaleOriginal(it.original, factor) : metricAmount(it, factor);
   return [qty, it.name].filter(Boolean).join(" ") + (it.note ? ", " + it.note : "");
 }
 
 function openShoppingSheet(r) {
   const factor = r.servings ? store.get("servings." + r.id, r.servings) / r.servings : 1;
   const have = new Set(store.get("checked." + r.id, []));
-  const rows = [];
-  (r.ingredient_groups || []).forEach((g, gi) => g.items.forEach((it, ii) => rows.push({ key: gi + "." + ii, text: ingredientText(it, factor), on: !have.has(gi + "." + ii) })));
+  const units = unitsMode(r);
+  const rows = [...ingredientRows(r)].map(([it, k], i) => ({ key: String(i), text: ingredientText(it, factor, units), on: !have.has(k) }));
   openSheet(`<h3>Shopping List</h3>
     <p class="hint">Ingredients you already ticked off are left out.</p>
     <ul class="ingredients" id="shop">${rows.map((x) => `<li class="ing ${x.on ? "done" : ""}" data-k="${x.key}"><span class="check">${I.check}</span><span class="txt" style="text-decoration:none;color:var(--label)">${esc(x.text)}</span></li>`).join("")}</ul>
@@ -775,13 +822,27 @@ function openShoppingSheet(r) {
 
 function stepsHTML(r) {
   const done = new Set(store.get("steps." + r.id, []));
-  return `<ol class="steps">${(r.steps || []).map((s, i) => `
-    <li class="step ${done.has(i) ? "done" : ""}" data-step="${i}">
-      <span class="num">${i + 1}</span>
-      <div class="body"><p>${esc(s.text)}</p>
+  const picked = store.get("alt." + r.id, {});
+  const stepBody = (s, n) => `<p>${esc(s.text)}</p>
       ${(s.timers || []).length ? `<div class="timers">${s.timers.map((t) =>
-        `<button class="timer-chip glass press" data-timer="${t.seconds}" data-label="${esc(t.label || "Step " + (i + 1))}">${I.timer}${esc(secondsLabel(t.seconds))}</button>`).join("")}</div>` : ""}
-      </div></li>`).join("")}</ol>`;
+        `<button class="timer-chip glass press" data-timer="${t.seconds}" data-label="${esc(t.label || "Step " + n)}">${I.timer}${esc(secondsLabel(t.seconds))}</button>`).join("")}</div>` : ""}
+      ${s.tip ? `<div class="tipline"><b>Tip</b> · ${esc(s.tip)}</div>` : ""}`;
+  const blocks = stepBlocks(r);
+  const keys = contentKeys(blocks.map((b) => b[0].text));
+  return `<ol class="steps">${blocks.map((b, i) => {
+    const key = keys[i];
+    const pick = Math.min(picked[key] || 0, b.length - 1);
+    return `<li class="step ${done.has(key) ? "done" : ""}" data-step="${esc(key)}">
+      <span class="num">${i + 1}</span>
+      <div class="body">${b.length > 1 ? `<div class="seg" role="group" aria-label="Ways to do step ${i + 1}">${b.map((s, j) =>
+        `<button class="${j === pick ? "on" : ""}" data-alt="${j}" aria-pressed="${j === pick}">${esc(s.label || "Option " + "ABCDEFGH"[j % 8])}</button>`).join("")}</div>` : ""}
+      ${stepBody(b[pick], i + 1)}</div></li>`;
+  }).join("")}</ol>`;
+}
+
+function myTipsHTML(r) {
+  return `<div class="notes-box"><b>My tips</b>${r.my_notes ? `<span>${esc(r.my_notes)}</span>` : "<span>Nothing yet.</span>"}
+    <button class="add-tip" data-act="tips">${r.my_notes ? "Change my tips" : "Add a tip"}</button></div>`;
 }
 
 function detailHTML(r) {
@@ -818,11 +879,13 @@ function detailHTML(r) {
     ${errorPanel}${busyPanel}
     ${photosHTML(r)}
     ${(r.ingredient_groups || []).length ? `<section class="block">
-      <div class="block-head"><h2>Ingredients</h2>
+      <div class="block-head"><div class="head-left"><h2>Ingredients</h2>${r.status === "ready" ? `<button class="edit-chip press" data-act="edit">Edit</button>` : ""}</div>
         ${servings ? `<div class="stepper glass"><button class="press" data-serv="-1" aria-label="Fewer servings">${I.minus}</button>
           <span id="serv">${wanted} serving${wanted === 1 ? "" : "s"}</span>
           <button class="press" data-serv="1" aria-label="More servings">${I.plus}</button></div>` : ""}
       </div>
+      ${hasOriginal(r) ? `<div class="seg units" role="group" aria-label="Units">${[["metric", "Metric"], ["original", "Original"]].map(([id, label]) =>
+        `<button class="${unitsMode(r) === id ? "on" : ""}" data-units="${id}" aria-pressed="${unitsMode(r) === id}">${label}</button>`).join("")}</div>` : ""}
       <div id="ings">${ingredientsHTML(r, factor)}</div>
       <button class="cook-toggle glass press" data-act="shop">${I.cart}<span>Add to shopping list</span></button>
     </section>` : ""}
@@ -830,7 +893,8 @@ function detailHTML(r) {
       <div class="block-head"><h2>Steps</h2></div>
       ${stepsHTML(r)}
       <button class="cook-toggle glass press ${cookOn ? "on" : ""}" data-act="wake">${I.sun}<span>${cookOn ? "Screen stays on while cooking" : "Keep screen on while cooking"}</span></button>
-      ${r.source_notes ? `<div class="notes-box"><b>Tips</b>${esc(r.source_notes)}</div>` : ""}
+      ${r.status === "ready" ? myTipsHTML(r) : ""}
+      ${r.source_notes ? `<div class="notes-box"><b>From the source</b><span>${esc(r.source_notes)}</span></div>` : ""}
       ${r.tags && r.tags.length ? `<div class="tags">${r.tags.map((t) => `<button class="tag press" data-tag="${esc(t)}">#${esc(tagLabel(t))}</button>`).join("")}</div>` : ""}
     </section>` : ""}
   </div>`;
@@ -875,6 +939,8 @@ function bindDetail(r) {
     window.scrollTo(0, 0);
   });
   $('[data-act="shop"]')?.addEventListener("click", () => openShoppingSheet(r));
+  $('[data-act="edit"]')?.addEventListener("click", () => editRecipe(r));
+  $('[data-act="tips"]')?.addEventListener("click", () => openTipsSheet(r));
   $('[data-act="delete"]')?.addEventListener("click", () => removeRecipe(r));
 
   // compact nav bar after the title scrolls away
@@ -894,6 +960,12 @@ function bindDetail(r) {
     store.set("checked." + r.id, [...set]);
     navigator.vibrate?.(8);
   };
+  const factorNow = () => (r.servings ? store.get("servings." + r.id, r.servings) / r.servings : 1);
+  $$("[data-units]").forEach((b) => b.onclick = () => {
+    store.set("units." + r.id, b.dataset.units);
+    $$("[data-units]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
+    $("#ings").innerHTML = ingredientsHTML(r, factorNow());
+  });
   $$("[data-serv]").forEach((b) => b.onclick = () => {
     const cur = store.get("servings." + r.id, r.servings);
     const next = Math.max(1, Math.min(99, cur + Number(b.dataset.serv)));
@@ -902,16 +974,27 @@ function bindDetail(r) {
     $("#ings").innerHTML = ingredientsHTML(r, next / r.servings);
   });
 
-  // steps + timers
-  $$(".step").forEach((li) => li.onclick = (e) => {
-    if (e.target.closest(".timer-chip")) return;
-    li.classList.toggle("done");
-    const set = new Set(store.get("steps." + r.id, []));
-    const i = Number(li.dataset.step);
-    li.classList.contains("done") ? set.add(i) : set.delete(i);
-    store.set("steps." + r.id, [...set]);
-  });
-  $$(".timer-chip").forEach((b) => b.onclick = () => Timers.start(Number(b.dataset.timer), b.dataset.label, r));
+  // steps + timers (one handler on the list: it is redrawn when another way is picked)
+  const bindSteps = () => {
+    const list = $("ol.steps");
+    if (list) list.onclick = (e) => {
+      const li = e.target.closest("li.step");
+      if (!li) return;
+      const timer = e.target.closest(".timer-chip");
+      if (timer) return Timers.start(Number(timer.dataset.timer), timer.dataset.label, r);
+      const alt = e.target.closest("[data-alt]");
+      if (alt) {
+        store.set("alt." + r.id, { ...store.get("alt." + r.id, {}), [li.dataset.step]: Number(alt.dataset.alt) });
+        list.outerHTML = stepsHTML(r);
+        return bindSteps();
+      }
+      li.classList.toggle("done");
+      const set = new Set(store.get("steps." + r.id, []));
+      li.classList.contains("done") ? set.add(li.dataset.step) : set.delete(li.dataset.step);
+      store.set("steps." + r.id, [...set]);
+    };
+  };
+  bindSteps();
 
   const wake = $('[data-act="wake"]');
   if (wake) wake.onclick = () => {
@@ -1232,7 +1315,9 @@ function openAddSheet() {
 async function fetchPdf(r) {
   const servings = r.servings ? "?servings=" + store.get("servings." + r.id, r.servings) : "";
   const token = await Auth.access();
-  const res = await fetch(`/api/recipes/${r.id}/pdf${servings}`, { headers: { Authorization: "Bearer " + token } });
+  const query = new URLSearchParams(servings.slice(1));
+  if (unitsMode(r) === "original") query.set("units", "original");
+  const res = await fetch(`/api/recipes/${r.id}/pdf?${query}`, { headers: { Authorization: "Bearer " + token } });
   if (!res.ok) throw new Error("Couldn't make the PDF (" + res.status + ")");
   const name = (r.title || "").replace(/[^\p{L}\p{N} ()'&,.-]+/gu, " ").trim().slice(0, 60) || "Recipe";
   return new File([await res.blob()], name + ".pdf", { type: "application/pdf" });
@@ -1259,7 +1344,10 @@ function openMoreSheet(r) {
       ${url ? `<button data-m="open">${I.link}Open original</button>` : ""}
       ${r.status === "ready" ? `<button data-m="pdf" disabled>${I.doc}<span>Preparing PDF…</span></button>` : ""}
       ${navigator.share ? `<button data-m="share">${I.share}Share link</button>` : ""}
-      ${r.status === "ready" ? `<button data-m="photo">${I.camera}Add photo</button>` : ""}
+      ${r.status === "ready" ? `<button data-m="edit">${I.pen}Edit recipe</button>
+      <button data-m="copy">${I.copy}Copy from another recipe</button>
+      <button data-m="photo">${I.camera}Add photo</button>` : ""}
+      ${r.status === "ready" && r.restore ? `<button data-m="restore">${I.undo}${r.restore === "original" ? "Restore original recipe" : "Restore my version"}</button>` : ""}
       <button data-m="reset">${I.check}Uncheck ingredients and steps</button>
       <button data-m="retry">${I.retry}Read recipe again</button>
       ${state.admin ? `<button data-m="dev">${I.code}${Dev.el ? "Hide developer view" : "Developer"}</button>` : ""}
@@ -1280,6 +1368,9 @@ function openMoreSheet(r) {
       if (m === "share") navigator.share({ title: r.title, url }).catch(() => {});
       if (m === "reset") { store.set("checked." + r.id, []); store.set("steps." + r.id, []); renderDetail(r.id); }
       if (m === "photo") pickPhoto(r);
+      if (m === "edit") editRecipe(r);
+      if (m === "copy") editRecipe(r, { copy: true });
+      if (m === "restore") restoreRecipe(r);
       if (m === "retry") retry(r);
       if (m === "dev") Dev.toggle(r);
       if (m === "delete") removeRecipe(r);
@@ -1288,9 +1379,63 @@ function openMoreSheet(r) {
 }
 
 async function retry(r) {
+  if (r.restore === "original" && !window.confirm("You changed this recipe. Reading it again replaces your changes. Your version is kept, so you can put it back from the ••• menu. Your tips stay.")) return;
   await api("/" + r.id + "/retry", { method: "POST" }).catch((err) => toast(err.message));
   toast("Reading recipe again…");
   renderDetail(r.id);
+}
+
+// ------------------------------------------------------------------ editing (edit.js)
+let editor = null;
+async function editRecipe(r, opts) {
+  let fresh;
+  try { fresh = await api("/" + r.id); } catch (err) { return toast(err.message); }
+  if (route().id !== r.id) return;
+  if (!state.recipes) await loadList().catch(() => {});
+  editor ||= window.RecipeEditor({
+    $, $$, esc, I, api, toast, openSheet, store, secondsLabel, unitLabel, scaleOriginal,
+    itemHTML: (it) => ingredientHTML(it),
+    recipes: () => state.recipes || [],
+    onClose: (recipe) => renderDetail(recipe.id),
+    onSaved: (saved) => {
+      store.set("servings." + saved.id, saved.servings); // the amounts are now for this many
+      loadList().catch(() => {});
+      renderDetail(saved.id, { data: saved });
+    },
+  });
+  cleanupDetail(); // video, swipes and wake lock belong to the recipe page
+  $("#sheet-root").innerHTML = "";
+  ScrollLock.unlock();
+  editor.open(fresh, $("#app"), opts);
+}
+
+function openTipsSheet(r) {
+  openSheet(`<h3>My Tips</h3><p class="hint">Yours only: reading the recipe again keeps them.</p>
+    <textarea class="field" rows="5" id="tips" placeholder="What to remember next time">${esc(r.my_notes || "")}</textarea>
+    <div class="actions"><button class="btn primary press" id="tips-save">Save</button></div>`,
+  (sh, close) => {
+    $("#tips-save", sh).onclick = async () => {
+      try {
+        const saved = await api("/" + r.id, { method: "PATCH", body: { my_notes: $("#tips", sh).value } });
+        close();
+        r.my_notes = saved.my_notes;
+        const box = $('[data-act="tips"]')?.closest(".notes-box");
+        if (box) { box.outerHTML = myTipsHTML(r); $('[data-act="tips"]').onclick = () => openTipsSheet(r); }
+      } catch (err) { toast(err.message); }
+    };
+  });
+}
+
+async function restoreRecipe(r) {
+  const text = r.restore === "original" ? "Put back the original recipe? Your version is kept." : "Put your own version back? The new one is kept.";
+  if (!window.confirm(text)) return;
+  try {
+    const saved = await api("/" + r.id + "/restore", { method: "POST", body: { which: r.restore } });
+    store.set("servings." + r.id, saved.servings);
+    loadList().catch(() => {});
+    renderDetail(r.id, { data: saved });
+    toast("Restored");
+  } catch (err) { toast(err.message); }
 }
 
 async function removeRecipe(r) {

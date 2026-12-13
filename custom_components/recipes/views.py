@@ -39,8 +39,9 @@ from .const import (
     URL_APP,
     VERSION,
 )
-from . import pdf, video
+from . import edit, pdf, video
 from .pipeline import new_recipe_from_payload, save_upload
+from .store import utcnow_iso
 
 if TYPE_CHECKING:
     from . import RecipesData
@@ -77,7 +78,8 @@ def serialize(hass: HomeAssistant, recipe: dict[str, Any], *, full: bool) -> dic
     image = media.get("image") or media.get("poster")
     out: dict[str, Any]
     if full:
-        out = {k: v for k, v in recipe.items() if k not in ("input_text", "upload", "page_text", "page_image", "page_jsonld")}
+        out = {k: v for k, v in recipe.items() if k not in ("input_text", "upload", "page_text", "page_image", "page_jsonld", "versions")}
+        out["restore"] = edit.restorable(recipe)
         if recipe.get("status") == "error" and recipe.get("input_text"):
             out["original_text"] = recipe["input_text"][:5000]
     else:
@@ -277,18 +279,34 @@ class RecipeView(HomeAssistantView):
         return self.json(serialize(hass, recipe, full=True))
 
     async def patch(self, request: web.Request, recipe_id: str) -> web.Response:
-        """Edit simple fields."""
+        """Edit a recipe: simple fields, or its title, servings, ingredients, steps and tips.
+
+        ``base_updated`` (the "updated" the editor started from) guards against
+        overwriting a change made in the meantime.
+        """
         hass: HomeAssistant = request.app["hass"]
         store = _data(hass).store
         if recipe_id not in store.recipes:
             return self.json_message("Not found", HTTPStatus.NOT_FOUND)
         body = await request.json()
-        allowed = {"favorite", "title", "my_notes", "tags", "servings", "last_cooked", "rating"}
-        changes = {k: v for k, v in body.items() if k in allowed}
+        if not isinstance(body, dict):
+            return self.json_message("Expected an object", HTTPStatus.BAD_REQUEST)
+        changes = {k: v for k, v in body.items() if k in {"favorite", "tags", "last_cooked", "rating"}}
         if "rating" in changes:
             rating = changes["rating"]
             if rating is not None and not (isinstance(rating, int) and not isinstance(rating, bool) and 1 <= rating <= 5):
                 return self.json_message("rating must be 1 to 5, or null", HTTPStatus.BAD_REQUEST)
+        try:
+            content = edit.clean_changes(body)
+        except ValueError as err:
+            return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
+        recipe = store.recipes[recipe_id]
+        if any(k in content for k in edit.CONTENT_KEYS):
+            if recipe.get("status") != STATUS_READY:
+                return self.json_message("The recipe is still being read", HTTPStatus.CONFLICT)
+            if body.get("base_updated") and body["base_updated"] != recipe.get("updated"):
+                return self.json_message("The recipe was changed in the meantime. Open it again.", HTTPStatus.CONFLICT)
+        changes.update(edit.mark_edit(recipe, content, utcnow_iso()))
         recipe = store.async_update(recipe_id, changes)
         if "title" in changes:
             await store.async_rename_media(recipe_id)
@@ -299,6 +317,48 @@ class RecipeView(HomeAssistantView):
         hass: HomeAssistant = request.app["hass"]
         await _data(hass).store.async_delete(recipe_id)
         return self.json({"ok": True})
+
+
+class RecipeParseView(HomeAssistantView):
+    """What typed ingredient lines and step texts become, for the editor. Saves nothing."""
+
+    url = URL_API + "/parse"
+    name = "api:recipes:parse"
+
+    async def post(self, request: web.Request) -> web.Response:
+        """Body: {"lines": [{"line": "...", "was": item}], "texts": ["step text"]}."""
+        body = await request.json()
+        try:
+            lines = [edit.clean_item(x) for x in list(body.get("lines") or [])[: edit.MAX_ITEMS]]
+            steps = [edit.clean_steps([{"text": x}]) for x in list(body.get("texts") or [])[: edit.MAX_STEPS]]
+        except (ValueError, TypeError, AttributeError) as err:
+            return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
+        return self.json({"items": lines, "timers": [s[0]["timers"] if s else [] for s in steps]})
+
+
+class RecipeRestoreView(HomeAssistantView):
+    """Put back the original recipe, or your own version after reading it again."""
+
+    url = URL_API + "/{recipe_id}/restore"
+    name = "api:recipes:restore"
+
+    async def post(self, request: web.Request, recipe_id: str) -> web.Response:
+        """Body: {"which": "original" or "mine"}."""
+        hass: HomeAssistant = request.app["hass"]
+        store = _data(hass).store
+        recipe = store.recipes.get(recipe_id)
+        if recipe is None:
+            return self.json_message("Not found", HTTPStatus.NOT_FOUND)
+        if recipe.get("status") != STATUS_READY:
+            return self.json_message("The recipe is still being read", HTTPStatus.CONFLICT)
+        body = await request.json()
+        try:
+            changes = edit.restore(recipe, str(body.get("which")), utcnow_iso())
+        except ValueError as err:
+            return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
+        recipe = store.async_update(recipe_id, changes)
+        await store.async_rename_media(recipe_id)
+        return self.json(serialize(hass, recipe, full=True))
 
 
 class RecipeRetryView(HomeAssistantView):
@@ -392,13 +452,14 @@ class RecipePdfView(HomeAssistantView):
             servings = min(99, max(1, int(request.query["servings"])))
         except (KeyError, ValueError):
             servings = None
+        units = "original" if request.query.get("units") == "original" else "metric"
         media = recipe.get("media") or {}
         name = media.get("image") or media.get("poster")
         folder = store.media_dir(recipe_id)
 
         def build() -> bytes:
             path = folder / name if name else None
-            return pdf.recipe_pdf(recipe, path.read_bytes() if path and path.is_file() else None, servings)
+            return pdf.recipe_pdf(recipe, path.read_bytes() if path and path.is_file() else None, servings, units)
 
         body = await hass.async_add_executor_job(build)
         filename = (slugify(recipe.get("title") or "", separator="-") or "recipe")[:60] + ".pdf"
@@ -717,6 +778,7 @@ def register_views(hass: HomeAssistant) -> None:
     """Register all HTTP views."""
     for view in (
         AppIndexView, ServiceWorkerView, ManifestView, RecipesListView, SettingsView,
+        RecipeParseView, RecipeRestoreView,
         RecipeView, RecipeRetryView, RecipePhotosView, RecipePhotoView, RecipeShoppingView, RecipeMediaView, RecipePdfView,
         RecipeDebugView, RecipeDebugRerunView, RecipeDebugApplyView,
     ):

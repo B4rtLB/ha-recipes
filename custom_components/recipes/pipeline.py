@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from . import ai, preprocess, sources, video
+from . import ai, edit, preprocess, sources, video
 from .const import (
     CONF_AI_TASK_ENTITY,
     CONF_EXTRACTION_MODE,
@@ -170,6 +170,8 @@ class RecipeProcessor:
         fields = ai.normalize(data)
         if not media.get("image") and media.get("poster"):
             media["image"] = media["poster"]
+        # An edited recipe is kept as "your version" before the new read replaces it.
+        fields = edit.before_reread(self.store.recipes[recipe_id], fields)
         self._set(
             recipe_id,
             **fields,
@@ -453,7 +455,8 @@ class RecipeProcessor:
         record = self.experiments.pop(recipe_id, None)
         if not record or not record.get("fields"):
             raise ValueError("Nothing to save. Re-run the AI first.")
-        self._set(recipe_id, **record["fields"], status=STATUS_READY, error=None, progress=None)
+        fields = edit.before_reread(self.store.recipes[recipe_id], record["fields"])
+        self._set(recipe_id, **fields, status=STATUS_READY, error=None, progress=None)
         await self.store.async_rename_media(recipe_id)
         dbg = await self.read_debug(recipe_id) or {}
         dbg["ai"] = {k: record.get(k) for k in ("entity", "prompt", "output", "instruction", "at", "mode", "prepared", "shortcut")}

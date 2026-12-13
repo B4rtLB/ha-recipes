@@ -213,10 +213,43 @@ s, doc2, _ = req("GET", f"/api/recipes/{a['id']}/pdf?servings={base * 2}", raw=T
 ok(s == 200 and f"({base * 2} servings)".encode() in pdf_content(doc2), "pdf follows the chosen servings")
 s, _, _ = req("GET", f"/api/recipes/{a['id']}/pdf", auth=False, raw=True); ok(s == 401, f"pdf needs a token {s}")
 s, _, _ = req("GET", "/api/recipes/nope/pdf", raw=True); ok(s == 404, f"pdf of an unknown recipe {s}")
+# N editing by hand: ingredients, steps, tips, alternatives, and getting versions back
+s, r, _ = req("POST", "/api/recipes", {"url": FIX + "/p/curry.html", "force": True}); e = wait(r["id"])
+url = f"/api/recipes/{e['id']}"
+ok(e.get("restore") is None and "versions" not in e, "nothing to restore yet")
+items = e["ingredient_groups"][0]["items"]
+groups = [{"name": "Curry", "items": [items[0], {"line": "1 cup Thai basil, torn"}]}, {"name": "Salad", "items": [{"line": "2 tbsp rice vinegar"}]}]
+steps = [dict(e["steps"][0], tip="Use the big pan"),
+         {"text": "Simmer on the stove for 25 minutes.", "label": "Stove"},
+         {"text": "Or put it in the oven.", "label": "Oven", "alt": True, "manual_timers": True, "timers": [{"seconds": 2400}]}]
+s, pre, _ = req("POST", "/api/recipes/parse", {"lines": [{"line": "1 cup Thai basil"}], "texts": ["Fry for 3 minutes."]})
+ok(s == 200 and pre["items"][0]["unit"] == "ml" and pre["timers"][0][0]["seconds"] == 180, f"parse preview {s} {pre}")
+s, r, _ = req("PATCH", url, {"ingredient_groups": groups, "steps": steps, "my_notes": "Less salt", "base_updated": e["updated"]})
+ok(s == 200 and r["restore"] == "original" and "versions" not in r, f"edit saved {s} {r if s != 200 else ''}")
+new = r["ingredient_groups"][0]["items"]
+ok(new[0] == items[0] and new[1]["name"] == "Thai basil" and new[1]["qty"] == 240 and new[1]["original"] == "1 cup" and r["ingredient_groups"][1]["name"] == "Salad", f"ingredients {new}")
+ok(r["steps"][1]["timers"][0]["seconds"] == 1500 and r["steps"][2]["alt"] and r["steps"][2]["timers"][0]["seconds"] == 2400 and r["steps"][0]["tip"] == "Use the big pan", f"steps {r['steps']}")
+s, _, _ = req("PATCH", url, {"title": "x", "base_updated": "2000-01-01T00:00:00+00:00"}); ok(s == 409, f"stale edit refused {s}")
+s, _, _ = req("PATCH", url, {"steps": [{"text": "a", "timers": [{"seconds": -1}]}]}); ok(s == 400, f"bad edit refused {s}")
+s, doc, _ = req("GET", url + "/pdf?units=original", raw=True); text = pdf_content(doc)
+ok(b"(2A)" in text and b"(2B)" in text and b"(OVEN)" in text and b"(cup)" in text and b"big pan" not in text and b"(Less)" not in text, "pdf: 2A/2B, cups, no tips of your own")
+s, r, _ = req("POST", url + "/restore", {"which": "original"})
+ok(s == 200 and r["ingredient_groups"] == e["ingredient_groups"] and r["restore"] == "mine" and r["my_notes"] == "Less salt", f"original restored {s}")
+ok(r["steps"][0].get("tip") == "Use the big pan", "a step tip stays on the restored step")
+s, r, _ = req("POST", url + "/restore", {"which": "mine"}); ok(s == 200 and r["ingredient_groups"][1]["name"] == "Salad" and r["restore"] == "original", f"my version restored {s}")
+s, _, _ = req("POST", url + "/restore", {"which": "mine"}); ok(s == 400, f"nothing else to restore {s}")
+req("POST", url + "/retry"); time.sleep(1); r = wait(e["id"])
+ok(r["status"] == "ready" and r["restore"] == "mine" and r["ingredient_groups"] == e["ingredient_groups"], f"read again replaces, keeps your version {r.get('restore')}")
+ok(r["my_notes"] == "Less salt" and r["steps"][0].get("tip") == "Use the big pan", f"tips survive reading again {r['my_notes']} {r['steps'][0]}")
+s, r, _ = req("POST", url + "/restore", {"which": "mine"}); ok(s == 200 and r["ingredient_groups"][1]["name"] == "Salad", "and your version comes back")
+s, _, _ = req("POST", url + "/debug/rerun", {}); s, r, _ = req("POST", url + "/debug/apply")
+ok(s == 200 and r["restore"] == "mine" and r["my_notes"] == "Less salt", f"developer apply keeps your version too {s} {r.get('restore') if s == 200 else r}")
+
 # app shell
 s, html, _ = req("GET", "/recipes/", auth=False, raw=True); ok(s == 200 and b"app.js?v=" in html and b"__VERSION__" not in html, "index served")
 s, js, h = req("GET", "/recipes/sw.js", auth=False, raw=True); ok(s == 200 and h.get("Service-Worker-Allowed") == "/recipes/", "sw headers")
-s, _, _ = req("GET", "/recipes/static/app.css", auth=False, raw=True); ok(s == 200, "static")
+for name in ("app.css", "edit.css", "edit.js"):
+    s, _, _ = req("GET", f"/recipes/static/{name}", auth=False, raw=True); ok(s == 200, f"static {name}")
 s, _, _ = req("GET", "/recipes/manifest.webmanifest", auth=False, raw=True); ok(s == 200, "manifest")
 s, _, _ = req("GET", "/api/recipes", auth=False); ok(s == 401, "api requires auth")
 print("FAILED:", FAIL if FAIL else "none")
