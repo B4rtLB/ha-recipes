@@ -476,6 +476,9 @@ img { display: block; }
 .sheet-backdrop.open { opacity: 1; }
 /* The page behind an open sheet is pinned (ScrollLock in app.js). */
 html.locked body { position: fixed; left: 0; right: 0; overflow: hidden; }
+/* Home Screen app: with the body pinned nothing is left in the flow, and iOS then ends the screen
+   (and with it the sheet) a status bar too high */
+html.locked { min-height: calc(100% + env(safe-area-inset-top)); }
 /* The sheet is attached to the bottom edge. It reaches 48px below the screen so
    the spring overshoot when it opens never shows a gap under it. */
 .sheet {

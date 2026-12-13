@@ -47,6 +47,8 @@ Open work is in `TODO.md`.
 - Data: `steps[]` can have `tip`, `label` and `alt`. `alt` = another way of doing the step before it (5A / 5B), always single steps. On the recipe page it is one step number with a switch (Bart chose this over showing both); the pick is per device. Dragging moves the step with its alternatives.
 - Tips: `my_notes` ("My tips", also editable straight from the recipe page), a per-step `tip`, and `source_notes` ("From the source").
 - Units: "Metric | Original" above the ingredients when an item has `original`; per recipe, per device; the PDF and shopping list follow it. `scaleOriginal` (app.js) and `scale_original` (pdf.py) must stay the same.
+- Copy and paste: a section (its ••• menu) or chosen steps (Copy steps) go to the app's own clipboard (localStorage, one section and one set of steps) and can be pasted into any recipe in the editor; the text also goes to the phone's clipboard.
+- The name of an alternative is a boxed field ("Name on the switch"), so it does not read as a heading.
 - Copy from another recipe: from the editor, pick a recipe, tick sections and steps; a copy, not a link, optionally scaled to this recipe's servings.
 - Versions (`recipe["versions"]`, never sent to the app; it gets `restore`: "original" | "mine" | null): the first edit keeps the original; "Read recipe again" and the developer view's apply on an edited recipe keep "mine". Step tips move to the matching new step, else to My tips. ••• restores either one.
 - Content edits need status `ready` and a matching `base_updated` (else 409). Ticks are keyed by the line's or step's content, not its position.
@@ -113,6 +115,7 @@ Bart has a Home Assistant backup and allows deploying tested changes. Re-process
 - In the editor, don't hide or show anything on blur: the button under the finger moves before the tap lands (that is why the "Shows as" line stays until another line is focused).
 - The dev Home Assistant (2026.10) reverts a non-default `server_port` after 5 minutes and exits. Run it on 8123.
 - iOS ignores `overflow: hidden` on the body in standalone mode. `ScrollLock` pins the body (`position: fixed` + negative top) while a sheet is open; code that reads `window.scrollY` must check `ScrollLock.on`.
+- In the Home Screen app, pinning the body for a sheet leaves `html` empty and iOS then ends the screen a status bar too high (black band under the sheet). `html.locked` has a `min-height` for that. Desktop browsers and Safari don't show it: check in the simulator with the app added to the Home Screen.
 - The sheet opens with a spring that overshoots, so it extends 48px below the screen; keep that when changing `.sheet`.
 - `position: fixed` breaks inside an element with a transform. Page transitions use `animation-fill-mode: backwards` for that reason; keep it.
 - iOS ignores scroll corrections during momentum scrolling. Change layout above the viewport only when scrolling has stopped, and compensate by measuring an anchor element.

@@ -50,7 +50,13 @@
 .ed-main input, .ed-main textarea { display: block; width: 100%; background: none; border: 0; outline: 0; color: var(--label); font: inherit; font-size: 17px; padding: 11px 4px; resize: none; }
 .ed-main textarea { line-height: 1.42; overflow: hidden; }
 .ed-main input:focus, .ed-main textarea:focus { background: var(--bg-elev); border-radius: 10px; }
-.ed-main .ed-label { font-size: 16px; font-weight: 700; padding: 11px 4px 4px; }
+/* the name of an alternative: a boxed field, so it does not read as a heading */
+.ed-name { position: relative; display: block; margin: 4px 0; padding: 0 12px; border-radius: 12px; border: 1px solid var(--sep); background: var(--bg-elev); }
+.ed-name:focus-within { border-color: var(--accent); }
+.ed-name span { display: block; padding-top: 7px; font-size: 11.5px; font-weight: 700; color: var(--label-2); text-transform: uppercase; letter-spacing: 0.05em; }
+.ed-name input, .ed-name input:focus { font-weight: 700; padding: 4px 28px 9px 0; background: none; }
+.ed-name input::placeholder { color: var(--label-3); font-weight: 500; }
+.ed-name svg { position: absolute; right: 12px; bottom: 13px; width: 16px; height: 16px; color: var(--accent); pointer-events: none; }
 .ed-reads { display: none; font-size: 13px; color: var(--label-2); padding: 2px 4px 8px; }
 .ed-reads .qty { color: var(--label); font-weight: 700; font-family: var(--font-round); }
 .ed-reads .orig { color: var(--label-3); }

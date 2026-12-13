@@ -12,6 +12,8 @@ window.RecipeEditor = (env) => {
 
   const ICON_PASTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="5" y="4.5" width="14" height="16.5" rx="2.5"/><path d="M9 4.5V3h6v1.5"/></svg>';
 
+  const ICON_PEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg>';
+
   let recipe = null, draft = null, initial = "", root = null, seq = 0, undoTimer = null;
   const key = () => "k" + Date.now().toString(36) + (++seq);
 
@@ -93,7 +95,7 @@ window.RecipeEditor = (env) => {
   const stepChips = (s) => `${timerChips(s)}<button class="ed-chip ghost" data-timer="new">+ Timer</button>
       ${s.showTip || s.tip ? "" : '<button class="ed-chip ghost" data-act="addtip">+ Tip</button>'}<button class="ed-chip ghost" data-act="addalt">+ Alternative</button>`;
   const stepRow = (s, number, many, first) => `<div class="ed-row" data-step="${s.k}">${remove}<span class="ed-n">${number}</span><div class="ed-main">
-      ${many ? `<input class="ed-label" value="${esc(s.label)}" data-label placeholder="Name this way, e.g. ${first ? "Oven" : "Air fryer"}" autocomplete="off" aria-label="Name of this alternative">` : ""}
+      ${many ? `<label class="ed-name"><span>Name on the switch</span><input value="${esc(s.label)}" data-label placeholder="e.g. ${first ? "Oven" : "Air fryer"}" autocomplete="off" enterkeyhint="done" aria-label="Name of alternative ${number}">${ICON_PEN}</label>` : ""}
       <textarea rows="1" data-text placeholder="What happens in this step?" aria-label="Step ${number}">${esc(s.text)}</textarea>
       ${s.showTip || s.tip ? `<div class="ed-tip"><span>My tip</span><textarea rows="1" data-tip placeholder="Something to remember here" aria-label="Tip">${esc(s.tip)}</textarea></div>` : ""}
       <div class="ed-chips">${stepChips(s)}</div></div>${first ? grab : '<span class="ed-grab off"></span>'}</div>`;
