@@ -152,6 +152,8 @@ def read_cases():
         [[None, None, None], ["Oven", None, "Turn once."], ["Air fryer", True, None], [None, None, None]]
     yield "a read recipe can be saved by the editor", edit.clean_steps(steps), steps
     prompt = ai.build_prompt("x", "en")
+    prompts = [prompt, ai.build_lean_prompt("x", "en"), ai.build_tags_prompt({}, "en")]
+    yield "no example tags for the model to copy", [bool(re.search(r'"tags": \["[A-Z]', p)) for p in prompts], [False] * 3
     yield "the prompt asks for them", [w in prompt for w in ('"tip"', '"alt"', '"label"', "{{")], [True, True, True, False]
 
 

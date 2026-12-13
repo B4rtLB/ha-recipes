@@ -84,7 +84,7 @@ OUTPUT SHAPE
   "steps": [
     {{"text": "string", "timers": [{{"seconds": 600, "label": "Simmer"}}], "tip": null, "alt": false, "label": null}}
   ],
-  "tags": ["Main", "Chicken", "Indian", "Quick"],
+  "tags": ["<tag from the list>"],
   "source_notes": "string or null (general tips and variations from the source worth keeping)"
 }}
 
@@ -128,7 +128,7 @@ JSON SHAPE
 {{"recipe_found": true, "title": "...", "description": "one short sentence or null", "servings": 4, \
 "servings_text": null, "prep_min": null, "cook_min": null, "total_min": null, "estimated": false, \
 "ingredient_groups": [{{"name": null, "items": ["200 g chicken thigh, diced", "1 tsp salt"]}}], \
-"steps": ["Fry the chicken for 5 minutes.", "Add the sauce."], "tags": ["Main", "Chicken"], "source_notes": null}}
+"steps": ["Fry the chicken for 5 minutes.", "Add the sauce."], "tags": ["<tag from the list>"], "source_notes": null}}
 
 No recipe in the source: {{"recipe_found": false, "title": "what the source is"}}
 
@@ -149,7 +149,7 @@ Tags: at most one per group, exactly as written, skip a group when unsure:
   Quick = ready in 30 minutes or less. Protein: tag the main meat or fish (bacon and ham are Pork).
 Description: one short sentence in {language}, or keep the one above when it is fine.
 
-{{"tags": ["Main", "Chicken"], "description": "..."}}"""
+{{"tags": ["<tag from the list>"], "description": "..."}}"""
 
 
 def _tag_lines() -> str:
