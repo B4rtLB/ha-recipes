@@ -193,12 +193,15 @@ function lazyImg(src, alt = "") {
 // ------------------------------------------------------------------ state
 const state = {
   recipes: null,
-  filters: new Set(store.get("filters", [])),
+  filters: new Set(), // never remembered: the app opens showing everything
   tab: "all",
   search: "",
   searching: false,
   current: null,
-  stepsDone: new Set(), // crossed-off steps, only while this recipe is open
+  ingsDone: new Set(), // crossed-off ingredients and steps, only while this recipe is open
+  stepsDone: new Set(),
+  libraryY: 0, // where the library was scrolled to when a recipe was opened
+  loadedAt: 0,
   shuffle: null, // {pool, queue, last, busy}: set while a shuffle session runs
   admin: false,
 };
@@ -236,6 +239,7 @@ const ScrollLock = {
 async function loadList() {
   const data = await api("");
   state.recipes = data.recipes;
+  state.loadedAt = Date.now();
   schedulePoll();
   return state.recipes;
 }
@@ -261,11 +265,28 @@ async function render() {
   cleanupDetail();
   $("#sheet-root").innerHTML = "";
   ScrollLock.unlock();
-  state.stepsDone.clear(); // another page: the recipe was closed
+  resetTicks(); // another page: the recipe was closed
   const r = route();
+  if (r.name === "detail" && $(".library")) state.libraryY = window.scrollY;
   if (r.name !== "detail") state.shuffle = null; // leaving to the library ends a shuffle session
   if (r.name === "detail") return renderDetail(r.id);
-  return renderLibrary(true);
+  if (!state.recipes) return renderLibrary(true);
+  // Show the list we have at once; waiting for the server here left the closed recipe on screen.
+  renderLibrary(false, true);
+  window.scrollTo(0, state.libraryY);
+  return refreshLibrary();
+}
+
+function resetTicks() { state.ingsDone.clear(); state.stepsDone.clear(); }
+
+// Signed media links differ on every load, so they don't count as a change.
+const listContent = () => JSON.stringify(state.recipes).replace(/authSig=[^"&]+/g, "");
+
+async function refreshLibrary() {
+  const before = listContent(), old = Date.now() - state.loadedAt > 3600e3; // old links can expire
+  try { await loadList(); } catch { return; }
+  if (route().name !== "library" || state.searching || $("#sheet-root").children.length) return;
+  if (old || listContent() !== before) renderLibrary(false);
 }
 
 // ------------------------------------------------------------------ library
@@ -279,11 +300,8 @@ const TAG_GROUPS = [
 const groupOf = (tag) => (TAG_GROUPS.find(([, tags]) => tags.includes(tag)) || ["Other"])[0];
 const tagLabel = (t) => ({ MiddleEastern: "Middle Eastern", MealPrep: "Meal Prep" })[t] || t;
 
-function saveFilters() { store.set("filters", [...state.filters]); }
-
 function setOnlyFilter(tag) {
   state.filters = new Set([tag]);
-  saveFilters();
 }
 
 // Within a group a recipe may match any selected tag (Chicken OR Beef),
@@ -343,7 +361,7 @@ function filterTitle() {
   return [...state.filters].map(tagLabel).join(" · ");
 }
 
-async function renderLibrary(fetch_ = true) {
+async function renderLibrary(fetch_ = true, enter = fetch_) {
   const app = $("#app");
   if (fetch_ || !state.recipes) {
     if (!state.recipes) app.innerHTML = `<div class="splash"><div><img src="/recipes/static/icons/icon-180.png" alt=""><p>Loading recipes…</p></div></div>`;
@@ -351,10 +369,11 @@ async function renderLibrary(fetch_ = true) {
   }
   const scroll = window.scrollY;
   const plX = $(".pl-row")?.scrollLeft || 0;
+  const chipsX = $(".chips")?.scrollLeft || 0;
   const list = visibleRecipes();
   const count = (state.recipes || []).filter((r) => r.status === "ready").length;
   const title = state.tab === "fav" ? "Favourites" : "Recipes";
-  app.innerHTML = `<main class="library ${fetch_ ? "page" : ""}">
+  app.innerHTML = `<main class="library ${enter ? "page" : ""}">
     <div class="scroll-edge" id="edge"></div>
     <div class="lib-top" id="libtop">
       <div class="compact">${title}</div>
@@ -373,6 +392,7 @@ async function renderLibrary(fetch_ = true) {
   ${tabbarHTML()}`;
   if (!fetch_) window.scrollTo(0, scroll);
   if (plX && $(".pl-row")) $(".pl-row").scrollLeft = plX;
+  if (chipsX) $(".chips").scrollLeft = chipsX;
   bindLibrary();
   GlassLight.update();
 }
@@ -469,7 +489,7 @@ async function shuffleGo(dir) {
   if (fresh) { sh.hist.push(id); if (sh.hist.length > HISTORY + 1) { sh.hist.shift(); pos--; } }
   sh.pos = pos;
   history.replaceState(null, "", "#/r/" + id); // Back goes to the library, not through the shuffle
-  state.stepsDone.clear();
+  resetTicks();
   cleanupDetail();
   $("#sheet-root").innerHTML = "";
   await renderDetail(id, { slide: dir, data: r });
@@ -579,7 +599,6 @@ function bindLibrary() {
     if (!tag) state.filters.clear();
     else if (state.filters.has(tag)) state.filters.delete(tag);
     else state.filters.add(tag);
-    saveFilters();
     const chips = $(".chips"), x = chips.scrollLeft;
     renderLibrary(false);
     $(".chips").scrollLeft = x;
@@ -787,13 +806,12 @@ function ingredientHTML(it, factor = 1, units = "metric") {
 }
 
 function ingredientsHTML(r, factor) {
-  const checked = new Set(store.get("checked." + r.id, []));
   const keys = ingredientRows(r), units = unitsMode(r);
   return (r.ingredient_groups || []).map((g) => `
     ${g.name ? `<div class="group-name">${esc(g.name)}</div>` : ""}
     <ul class="ingredients">${g.items.map((it) => {
       const key = keys.get(it);
-      return `<li class="ing ${checked.has(key) ? "done" : ""}" data-ing="${esc(key)}">
+      return `<li class="ing ${state.ingsDone.has(key) ? "done" : ""}" data-ing="${esc(key)}">
         <span class="check">${I.check}</span>
         <span class="txt">${ingredientHTML(it, factor, units)}</span></li>`;
     }).join("")}</ul>`).join("");
@@ -806,9 +824,8 @@ function ingredientText(it, factor, units = "metric") {
 
 function openShoppingSheet(r) {
   const factor = r.servings ? store.get("servings." + r.id, r.servings) / r.servings : 1;
-  const have = new Set(store.get("checked." + r.id, []));
   const units = unitsMode(r);
-  const rows = [...ingredientRows(r)].map(([it, k], i) => ({ key: String(i), text: ingredientText(it, factor, units), on: !have.has(k) }));
+  const rows = [...ingredientRows(r)].map(([it, k], i) => ({ key: String(i), text: ingredientText(it, factor, units), on: !state.ingsDone.has(k) }));
   openSheet(`<h3>Shopping List</h3>
     <p class="hint">Ingredients you already ticked off are left out.</p>
     <ul class="ingredients" id="shop">${rows.map((x) => `<li class="ing ${x.on ? "done" : ""}" data-k="${x.key}"><span class="check">${I.check}</span><span class="txt" style="text-decoration:none;color:var(--label)">${esc(x.text)}</span></li>`).join("")}</ul>
@@ -939,6 +956,7 @@ function bindDetail(r) {
   $$("[data-tag]").forEach((b) => b.onclick = () => {
     setOnlyFilter(b.dataset.tag);
     state.tab = "all";
+    state.libraryY = 0; // the filtered list starts at the top
     location.hash = "#/";
     window.scrollTo(0, 0);
   });
@@ -958,10 +976,8 @@ function bindDetail(r) {
   if (ings) ings.onclick = (e) => {
     const li = e.target.closest("[data-ing]");
     if (!li) return;
-    li.classList.toggle("done");
-    const set = new Set(store.get("checked." + r.id, []));
-    li.classList.contains("done") ? set.add(li.dataset.ing) : set.delete(li.dataset.ing);
-    store.set("checked." + r.id, [...set]);
+    const done = li.classList.toggle("done");
+    done ? state.ingsDone.add(li.dataset.ing) : state.ingsDone.delete(li.dataset.ing);
     navigator.vibrate?.(8);
   };
   const factorNow = () => (r.servings ? store.get("servings." + r.id, r.servings) / r.servings : 1);
@@ -1442,7 +1458,7 @@ function openMoreSheet(r) {
       if (m === "pdf") sharePdf(pdfFile, r);
       if (m === "open") window.open(url, "_blank");
       if (m === "share") navigator.share({ title: r.title, url }).catch(() => {});
-      if (m === "reset") { store.set("checked." + r.id, []); state.stepsDone.clear(); renderDetail(r.id); }
+      if (m === "reset") { resetTicks(); renderDetail(r.id); }
       if (m === "photo") pickPhoto(r);
       if (m === "edit") editRecipe(r);
       if (m === "copy") editRecipe(r, { copy: true });
@@ -1737,10 +1753,13 @@ async function boot() {
   window.addEventListener("hashchange", render);
   Timers.render();
   loadAdmin();
+  history.scrollRestoration = "manual"; // the browser would scroll the recipe before it is gone
   await render();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/recipes/sw.js", { scope: "/recipes/" }).catch(() => {});
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && route().name === "library") renderLibrary(true);
+    if (document.hidden) return;
+    if (!state.shuffle) state.filters.clear(); // opening the app again shows everything
+    if (route().name === "library") renderLibrary(true);
   });
 }
 

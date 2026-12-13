@@ -52,7 +52,9 @@ Open work is in `TODO.md`.
 - Copy from another recipe: from the editor, pick a recipe, tick sections and steps; a copy, not a link, optionally scaled to this recipe's servings.
 - Versions (`recipe["versions"]`, never sent to the app; it gets `restore`: "original" | "mine" | null): the first edit keeps the original; "Read recipe again" and the developer view's apply on an edited recipe keep "mine". Step tips move to the matching new step, else to My tips. ••• restores either one.
 - Content edits need status `ready` and a matching `base_updated` (else 409). Ticks are keyed by the line's or step's content, not its position.
-- Ticking a step works like ticking an ingredient and folds it to one struck-through line (no tip, timers or switch; tap to open). Step ticks live only in memory (`state.stepsDone`) and are gone once the recipe is left; ingredient ticks stay on the device.
+- Ticking a step works like ticking an ingredient; a ticked step folds to one struck-through line (no tip, timers or switch; tap to open). Ingredient and step ticks live only in memory (`state.ingsDone` / `state.stepsDone`) and are gone once the recipe is left.
+- Filters are never remembered: none on a fresh start, and they are cleared when the app comes back to the foreground (not during a shuffle session).
+- Closing a recipe shows the cached library at once and refreshes it afterwards; waiting for the server left the recipe on screen, scrolled to its top. `history.scrollRestoration` is `manual`, the library scroll is kept in `state.libraryY`.
 
 ## Settings and developer view
 

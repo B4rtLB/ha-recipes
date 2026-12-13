@@ -395,7 +395,6 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
     const t = JSON.parse(localStorage.getItem('recipes.auth')).access;
     return (await fetch('/api/recipes/' + id, { headers: { Authorization: 'Bearer ' + t } })).json();
   }, rid);
-  await page.click('.ing >> nth=0'); // ticked before editing
   await page.click('[data-act="edit"]');
   await page.waitForSelector('.editor [data-line]');
   await page.waitForTimeout(400);
@@ -443,6 +442,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await page.waitForSelector('.pl-row');
   await page.evaluate((id) => { location.hash = '#/r/' + id; }, rid);
   await page.waitForSelector('[data-act="edit"]');
+  await page.click('.ing >> nth=0'); // ticked before editing
   await page.click('[data-act="edit"]');
   await page.waitForSelector('.editor [data-line]');
   ok((await lines())[0] === '1 cup Thai basil, torn', 'unsaved changes come back');
@@ -509,17 +509,46 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   const openHeight = await page.$eval('.step:has(.seg)', (e) => e.offsetHeight);
   await page.click('.step:has(.seg) .num');
   await page.click('.steps .step:first-child .num');
+  if (!(await page.$('.ing.done'))) await page.click('.ing .check');
   await page.waitForTimeout(500);
   const folded = await page.$eval('.step:has(.seg)', (e) => ({ h: e.offsetHeight, done: e.classList.contains('done'),
     line: getComputedStyle(e.querySelector('p')).textDecorationLine, seg: getComputedStyle(e.querySelector('.seg')).display }));
   ok(folded.done && folded.h < 60 && folded.h < openHeight && folded.line === 'line-through' && folded.seg === 'none', `a crossed-off step folds up ${openHeight} to ${folded.h}`);
   await shot('28b-steps-done');
   const here = await page.evaluate(() => location.hash);
-  await page.evaluate(() => { location.hash = '#/'; });
-  await page.waitForSelector('.pl-row');
+  // closing with a slow server: the library is there at once, not the recipe jumped to its top
+  const slow = async (route) => { await new Promise((res) => setTimeout(res, 2000)); await route.continue(); };
+  await page.route('**/api/recipes', slow);
+  await page.click('[data-act="back"]');
+  await page.waitForTimeout(300);
+  ok((await page.$$('.library')).length === 1 && !(await page.$('.detail')), 'closing shows the library without waiting for the server');
+  await page.waitForTimeout(2200);
+  await page.unroute('**/api/recipes', slow);
   await page.evaluate((h) => { location.hash = h; }, here);
   await page.waitForSelector('.detail .step .seg');
-  ok((await page.$$eval('.step.done', (e) => e.length)) === 0, 'closing the recipe resets the steps');
+  ok((await page.$$eval('.step.done, .ing.done', (e) => e.length)) === 0, 'closing the recipe resets ticked ingredients and steps');
+  // the library comes back where it was scrolled to
+  await page.click('[data-act="back"]');
+  await page.waitForSelector('.pl-row');
+  await page.evaluate(() => window.scrollTo(0, 120));
+  const libY = await page.evaluate(() => window.scrollY);
+  await page.evaluate((h) => { location.hash = h; }, here);
+  await page.waitForSelector('.detail .step .seg');
+  await page.click('[data-act="back"]');
+  await page.waitForTimeout(600);
+  ok(Math.abs((await page.evaluate(() => window.scrollY)) - libY) < 3, `library scroll restored ${libY}`);
+  // a filter is gone when the app is opened again
+  await page.click('[data-chip]:not([data-chip=""])');
+  ok(!!(await page.$('[data-chip]:not([data-chip=""])[aria-pressed="true"]')), 'a filter is on');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForTimeout(900);
+  ok(!(await page.$('[data-chip]:not([data-chip=""])[aria-pressed="true"]')), 'coming back to the app clears the filters');
+  await page.click('[data-chip]:not([data-chip=""])');
+  await page.reload();
+  await page.waitForSelector('.pl-row');
+  ok(!(await page.$('[data-chip]:not([data-chip=""])[aria-pressed="true"]')), 'a fresh start has no filters');
+  await page.evaluate((h) => { location.hash = h; }, here);
+  await page.waitForSelector('.detail .step .seg');
   await page.locator('.units').scrollIntoViewIfNeeded();
   await page.click('[data-units="original"]');
   ok((await page.$eval('#ings', (e) => e.querySelector('.qty').textContent)) === '1 cup', 'Original shows cups');
