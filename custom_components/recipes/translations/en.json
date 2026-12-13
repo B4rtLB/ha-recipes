@@ -82,6 +82,20 @@
           "description": "Recipe ID (optional)."
         }
       }
+    },
+    "set_tags": {
+      "name": "Set tags",
+      "description": "Replace the tags of a recipe, at most one per filter group.",
+      "fields": {
+        "id": {
+          "name": "Recipe ID",
+          "description": "The recipe to change."
+        },
+        "tags": {
+          "name": "Tags",
+          "description": "The new list of tags."
+        }
+      }
     }
   }
 }

@@ -103,6 +103,9 @@ class RecipeProcessor:
             recipe_id = await self._queue.get()
             if recipe_id not in self.store.recipes:
                 continue
+            await self._wait_for_ai()
+            if recipe_id not in self.store.recipes:  # deleted while waiting
+                continue
             try:
                 await self.process(recipe_id)
             except asyncio.CancelledError:
@@ -114,6 +117,19 @@ class RecipeProcessor:
                         recipe_id, {"status": STATUS_ERROR, "error": friendly_error(err), "progress": None}
                     )
                     await self._notify(recipe_id, failed=True)
+
+    async def _wait_for_ai(self, timeout: float = 180) -> None:
+        """Right after a restart the AI Task entity is not there yet; give it time to load.
+
+        After ``timeout`` the recipe is processed anyway and fails with the normal error.
+        """
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            entity_id = self.options.get(CONF_AI_TASK_ENTITY) or ai.default_ai_task_entity(self.hass)
+            state = self.hass.states.get(entity_id) if entity_id else None
+            if state is not None and state.state != "unavailable":
+                return
+            await asyncio.sleep(2)
 
     # ------------------------------------------------------------------ steps
 

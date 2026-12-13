@@ -10,8 +10,8 @@ Open work is in `TODO.md`.
 
 | Path | What |
 |---|---|
-| `custom_components/recipes/__init__.py` | Setup, services (`recipes.add/status/retry/delete`), webhook registration, asset version |
-| `custom_components/recipes/pipeline.py` | `RecipeProcessor`: sequential queue. `_collect` gathers the material (social video / web page / upload / text), `_extract` is the AI call, `_read_recipe` picks classic or lean around it, then save. Writes `debug.json`; `rerun_ai` / `apply_experiment` for the developer view. `new_recipe_from_payload` picks the URL and dedupes |
+| `custom_components/recipes/__init__.py` | Setup, services (`recipes.add/status/retry/delete/set_tags`), webhook registration, asset version |
+| `custom_components/recipes/pipeline.py` | `RecipeProcessor`: sequential queue. `_collect` gathers the material (social video / web page / upload / text), `_extract` is the AI call, `_read_recipe` picks classic or lean around it, then save. Writes `debug.json`; `rerun_ai` / `apply_experiment` for the developer view. `new_recipe_from_payload` picks the URL and dedupes. The worker waits for the AI Task entity (it loads late after a restart) |
 | `custom_components/recipes/sources.py` | Platform detection, link picking (`best_url`, skips script/CDN links), web fetch + JSON-LD (`slim_jsonld`, `jsonld_to_data` for the shortcut), social og-meta fallback |
 | `custom_components/recipes/video.py` | yt-dlp download, ffmpeg (iOS-friendly mp4, `hvc1` tag, faststart), poster, audio for speech-to-text |
 | `custom_components/recipes/ai.py` | The extraction prompts (`PROMPT` classic, which also asks for step tips, A/B alternatives and component groups; when the recipe model gains a field, add it to the prompt **and** `normalize`; `LEAN_PROMPT` lean, `TAGS_PROMPT` for the JSON-LD shortcut), AI Task call (with attachments), JSON parsing, `lean_to_full` (raw strings → full shape via the parser), `normalize` (tags, timers, "Quick" ≤ 30 min, Protein tag fallback from title/ingredients) |

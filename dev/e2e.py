@@ -245,6 +245,11 @@ s, r, _ = req("POST", url + "/restore", {"which": "mine"}); ok(s == 200 and r["i
 s, _, _ = req("POST", url + "/debug/rerun", {}); s, r, _ = req("POST", url + "/debug/apply")
 ok(s == 200 and r["restore"] == "mine" and r["my_notes"] == "Less salt", f"developer apply keeps your version too {s} {r.get('restore') if s == 200 else r}")
 
+# tags set through the service
+svc = lambda tags: req("POST", "/api/services/recipes/set_tags", {"id": e["id"], "tags": tags})[0]
+ok(svc(["Asian", "Main", "Vegetarian"]) == 200 and req("GET", url)[1]["tags"] == ["Main", "Vegetarian", "Asian"], "set_tags saves in chip order")
+ok(svc(["Chicken", "Pork"]) != 200 and svc(["Nope"]) != 200 and req("GET", url)[1]["tags"] == ["Main", "Vegetarian", "Asian"], "set_tags refuses bad tags")
+
 # app shell
 s, html, _ = req("GET", "/recipes/", auth=False, raw=True); ok(s == 200 and b"app.js?v=" in html and b"__VERSION__" not in html, "index served")
 s, js, h = req("GET", "/recipes/sw.js", auth=False, raw=True); ok(s == 200 and h.get("Service-Worker-Allowed") == "/recipes/", "sw headers")

@@ -15,7 +15,7 @@ import voluptuous as vol
 
 from homeassistant.helpers import config_validation as cv
 
-from . import sources
+from . import edit, sources
 from .const import CONF_WEBHOOK_ID, DOMAIN, URL_STATIC
 from .pipeline import RecipeProcessor, new_recipe_from_payload
 from .store import RecipeStore
@@ -111,6 +111,18 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             ],
         }
 
+    async def set_tags(call: ServiceCall) -> None:
+        data: RecipesData | None = hass.data.get(DOMAIN)
+        if data is None:
+            raise vol.Invalid("Recipes is not set up")
+        if call.data["id"] not in data.store.recipes:
+            raise vol.Invalid("Unknown recipe")
+        try:
+            tags = edit.clean_tags(call.data["tags"])
+        except ValueError as err:
+            raise vol.Invalid(str(err)) from err
+        data.store.async_update(call.data["id"], {"tags": tags})
+
     async def delete(call: ServiceCall) -> None:
         data: RecipesData | None = hass.data.get(DOMAIN)
         if data is None:
@@ -128,6 +140,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             if rid in data.store.recipes:
                 data.processor.enqueue(rid)
 
+    hass.services.async_register(
+        DOMAIN, "set_tags", set_tags,
+        schema=vol.Schema({vol.Required("id"): cv.string, vol.Required("tags"): vol.All(cv.ensure_list, [cv.string])}),
+    )
     hass.services.async_register(DOMAIN, "delete", delete, schema=vol.Schema({vol.Required("id"): cv.string}))
     hass.services.async_register(DOMAIN, "retry", retry, schema=vol.Schema({vol.Optional("id"): cv.string}))
 

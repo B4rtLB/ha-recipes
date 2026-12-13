@@ -17,6 +17,7 @@ import difflib
 from typing import Any
 
 from . import parser
+from .const import TAG_GROUPS
 
 # Changing one of these makes the recipe "edited" (your own tips do not).
 CONTENT_KEYS = ("title", "servings", "ingredient_groups", "steps", "source_notes")
@@ -149,6 +150,20 @@ def clean_steps(value: Any) -> list[dict[str, Any]]:
             step["alt"] = True
         steps.append(step)
     return steps
+
+
+def clean_tags(value: Any) -> list[str]:
+    """Tags for a recipe: known ones, at most one per group, in the order of the filter chips."""
+    tags = _list(value, len(TAG_GROUPS), "tags")
+    if not all(isinstance(t, str) for t in tags):
+        raise ValueError("A tag is text")
+    known = [t for values in TAG_GROUPS.values() for t in values]
+    if unknown := [t for t in tags if t not in known]:
+        raise ValueError(f"Unknown tag: {unknown[0]}")
+    for group, values in TAG_GROUPS.items():
+        if len({t for t in tags if t in values}) > 1:
+            raise ValueError(f"Only one {group} tag")
+    return [t for t in known if t in tags]
 
 
 def clean_changes(body: dict[str, Any]) -> dict[str, Any]:

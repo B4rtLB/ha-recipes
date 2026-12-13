@@ -35,3 +35,14 @@ retry:
       required: false
       selector:
         text:
+set_tags:
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+    tags:
+      required: true
+      example: '["Main", "Vegetarian", "Asian"]'
+      selector:
+        object:
