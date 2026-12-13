@@ -27,17 +27,30 @@ together: amounts in the caption win, the transcript fills the gaps. "RECIPE TEX
 user's own note: it wins on amounts, the caption fills in missing steps.
 - Write all text in {language}; translate if the source is in another language. Natural \
 and concise.
-- Metric only: convert cups, oz, lb, fl oz, inches and °F to g, kg, ml, l, cm and °C and \
-put the original amount in "original" (e.g. "7 oz", "1 cup"). Cups of flour, sugar, rice \
-and similar dry goods become grams when you are confident, otherwise ml. Keep tsp and \
-tbsp. In step text write converted temperatures as "200 °C (400 °F)".
+- Metric only: convert cups, oz, lb, fl oz, inches and °F to g, kg, ml, l, cm and °C. Cups \
+of flour, sugar, rice and similar dry goods become grams when you are confident, otherwise ml. \
+Keep tsp and tbsp. In step text write converted temperatures as "200 °C (400 °F)".
+- "original": only for an ingredient you converted: its amount and unit exactly as the source \
+wrote them ("7 oz", "1 1/2 cups"), nothing else. Otherwise null. The app can switch between \
+metric and these original amounts.
 - "qty" is a number (1/2 -> 0.5); "qty_max" only for ranges ("2-3 cloves" -> qty 2, qty_max \
 3); null when there is no amount. "unit" is short and lowercase (g, kg, ml, l, tsp, tbsp, \
 clove, pinch, can, bunch, slice...) or null for countable items ("2 eggs" -> qty 2, unit null).
-- Keep the source's ingredient groups ("Marinade", "Sauce"); otherwise one group with \
-"name": null.
+- "name" is only the thing you buy ("spring onion"). Preparation, "optional", "to serve" and \
+swaps the source offers ("or tofu") go in "note".
+- Groups: one group per component of the dish (sauce, salad, marinade, topping), following the \
+source's own headings or a clear split in the source. Short names ("Salad", "Peanut sauce"), \
+because a whole group can be copied into another recipe. A dish without components is one \
+group with "name": null. An ingredient used in two components is listed in both.
 - Steps: keep the order and all details, one step per instruction. Don't repeat the \
 ingredient list inside steps.
+- "tip": advice from the source that belongs to that one step ("don't crowd the pan"), one \
+short sentence, else null. Advice about the whole dish (storing, serving, variations) goes in \
+"source_notes". Never write tips of your own and never put a tip in both places.
+- Alternatives: only when the source gives two ways to do the SAME thing (oven or air fryer, \
+stove or slow cooker). Write each way as ONE step, directly after each other; the second (and \
+third) has "alt": true, and each has a "label" of 1-2 words ("Oven", "Air fryer"). The app \
+shows them as a switch. All other steps: "alt": false, "label": null.
 - Timers: for every explicit waiting or cooking time in a step (bake 25 min, simmer 10-15 \
 minutes, marinate overnight = 8 h) add a timer in seconds (range: lower bound) with a 1-3 \
 word label ("Simmer sauce"). None for vague times ("until golden").
@@ -69,10 +82,10 @@ OUTPUT SHAPE
     ]}}
   ],
   "steps": [
-    {{"text": "string", "timers": [{{"seconds": 600, "label": "Simmer"}}]}}
+    {{"text": "string", "timers": [{{"seconds": 600, "label": "Simmer"}}], "tip": null, "alt": false, "label": null}}
   ],
   "tags": ["Main", "Chicken", "Indian", "Quick"],
-  "source_notes": "string or null (tips/variations from the source worth keeping)"
+  "source_notes": "string or null (general tips and variations from the source worth keeping)"
 }}
 
 If the source contains no recipe at all, return {{"recipe_found": false, "title": "short \
@@ -225,7 +238,8 @@ def lean_to_full(data: dict[str, Any]) -> dict[str, Any]:
             continue
         text = parser.convert_text(str(step["text"]).strip())
         timers = [t for t in step.get("timers") or [] if isinstance(t, dict) and t.get("seconds")]
-        steps.append({"text": text, "timers": timers or parser.find_timers(text)})
+        extra = {key: step[key] for key in ("tip", "alt", "label") if step.get(key)}
+        steps.append({"text": text, "timers": timers or parser.find_timers(text), **extra})
     out["steps"] = steps
     return out
 
@@ -382,7 +396,21 @@ def normalize(data: dict[str, Any]) -> dict[str, Any]:
                 timers.append({"seconds": int(sec), "label": timer.get("label") or None})
         if not timers:
             timers = parser.find_timers(text, 2)
-        steps.append({"text": text, "timers": timers})
+        cleaned: dict[str, Any] = {"text": text, "timers": timers}
+        # The same limits as a hand edit (edit.clean_steps), so a read recipe can be saved again.
+        for key, limit in (("tip", 1000), ("label", 40)):
+            value = step.get(key)
+            if isinstance(value, str) and (value := value.strip()) and value.lower() not in ("null", "none"):
+                cleaned[key] = value[:limit]
+        if step.get("alt") is True and steps:
+            cleaned["alt"] = True
+        steps.append(cleaned)
+
+    # A name only means something on a switch between two ways.
+    for index, step in enumerate(steps):
+        following = steps[index + 1] if index + 1 < len(steps) else {}
+        if not step.get("alt") and not following.get("alt"):
+            step.pop("label", None)
 
     tags = []
     for tag in data.get("tags") or []:

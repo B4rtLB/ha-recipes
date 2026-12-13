@@ -136,6 +136,25 @@ def edit_cases():
         [b"1\xbd" in text, b"(1A)" in text, b"(OVEN)" in text, b"secret" in text], [True, True, True, False]
 
 
+def read_cases():
+    """What the AI writes about tips and alternative methods survives the clean-up."""
+    sys.path.insert(0, str(ROOT.parent.parent))
+    from custom_components.recipes import ai, edit  # noqa: PLC0415
+
+    steps = ai.normalize({"steps": [
+        {"text": "Mix.", "tip": "null", "alt": True, "label": "Stray"},
+        {"text": "Bake 20 minutes.", "label": "Oven", "tip": " Turn once. "},
+        {"text": "Air fry 12 minutes.", "label": "Air fryer", "alt": True},
+        {"text": "Serve.", "alt": False, "label": None},
+    ]})["steps"]
+    yield "AI tips and alternatives", \
+        [[s.get("label"), s.get("alt"), s.get("tip")] for s in steps], \
+        [[None, None, None], ["Oven", None, "Turn once."], ["Air fryer", True, None], [None, None, None]]
+    yield "a read recipe can be saved by the editor", edit.clean_steps(steps), steps
+    prompt = ai.build_prompt("x", "en")
+    yield "the prompt asks for them", [w in prompt for w in ('"tip"', '"alt"', '"label"', "{{")], [True, True, True, False]
+
+
 def main():
     update = "--update" in sys.argv
     failed = total = 0
@@ -155,7 +174,7 @@ def main():
                 print(f"FAIL {label}\n  want {json.dumps(case['expected'], ensure_ascii=False)}\n  got  {json.dumps(got, ensure_ascii=False)}")
         if update:
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
-    for label, got, want in edit_cases():
+    for label, got, want in [*edit_cases(), *read_cases()]:
         total += 1
         if got != want:
             failed += 1

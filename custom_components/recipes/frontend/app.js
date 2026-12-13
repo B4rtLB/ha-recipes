@@ -1688,7 +1688,7 @@ const Dev = {
       ["Tags", esc((x.tags || []).map(tagLabel).join(", "))],
       ["Ingredients", (x.ingredient_groups || []).map((g) => (g.name ? `<b>${esc(g.name)}</b>` : "") +
         g.items.map((it) => `<div>${esc(ingredientText(it, 1))}${it.original ? ` <small>(${esc(it.original)})</small>` : ""}</div>`).join("")).join("")],
-      ["Steps", (x.steps || []).map((st, i) => `<div>${i + 1}. ${esc(st.text)}${(st.timers || []).map((t) => ` <small>[${esc(secondsLabel(t.seconds))}]</small>`).join("")}</div>`).join("")],
+      ["Steps", stepBlocks(x).map((b, i) => b.map((st, j) => `<div>${i + 1}${b.length > 1 ? "ABCDEFGH"[j % 8] : ""}. ${st.label ? `<b>${esc(st.label)}</b> ` : ""}${esc(st.text)}${(st.timers || []).map((t) => ` <small>[${esc(secondsLabel(t.seconds))}]</small>`).join("")}${st.tip ? ` <small>Tip: ${esc(st.tip)}</small>` : ""}</div>`).join("")).join("")],
       ["Tips", esc(x.source_notes || "")],
     ];
   },
