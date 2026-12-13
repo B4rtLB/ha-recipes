@@ -198,6 +198,7 @@ const state = {
   search: "",
   searching: false,
   current: null,
+  stepsDone: new Set(), // crossed-off steps, only while this recipe is open
   shuffle: null, // {pool, queue, last, busy}: set while a shuffle session runs
   admin: false,
 };
@@ -260,6 +261,7 @@ async function render() {
   cleanupDetail();
   $("#sheet-root").innerHTML = "";
   ScrollLock.unlock();
+  state.stepsDone.clear(); // another page: the recipe was closed
   const r = route();
   if (r.name !== "detail") state.shuffle = null; // leaving to the library ends a shuffle session
   if (r.name === "detail") return renderDetail(r.id);
@@ -467,6 +469,7 @@ async function shuffleGo(dir) {
   if (fresh) { sh.hist.push(id); if (sh.hist.length > HISTORY + 1) { sh.hist.shift(); pos--; } }
   sh.pos = pos;
   history.replaceState(null, "", "#/r/" + id); // Back goes to the library, not through the shuffle
+  state.stepsDone.clear();
   cleanupDetail();
   $("#sheet-root").innerHTML = "";
   await renderDetail(id, { slide: dir, data: r });
@@ -823,7 +826,6 @@ function openShoppingSheet(r) {
 }
 
 function stepsHTML(r) {
-  const done = new Set(store.get("steps." + r.id, []));
   const picked = store.get("alt." + r.id, {});
   const stepBody = (s, n) => `<p>${esc(s.text)}</p>
       ${(s.timers || []).length ? `<div class="timers">${s.timers.map((t) =>
@@ -834,8 +836,8 @@ function stepsHTML(r) {
   return `<ol class="steps">${blocks.map((b, i) => {
     const key = keys[i];
     const pick = Math.min(picked[key] || 0, b.length - 1);
-    return `<li class="step ${done.has(key) ? "done" : ""}" data-step="${esc(key)}">
-      <span class="num">${i + 1}</span>
+    return `<li class="step ${state.stepsDone.has(key) ? "done" : ""}" data-step="${esc(key)}">
+      <span class="num"><span>${i + 1}</span>${I.check}</span>
       <div class="body">${b.length > 1 ? `<div class="seg" role="group" aria-label="Ways to do step ${i + 1}">${b.map((s, j) =>
         `<button class="${j === pick ? "on" : ""}" data-alt="${j}" aria-pressed="${j === pick}">${esc(s.label || "Option " + "ABCDEFGH"[j % 8])}</button>`).join("")}</div>` : ""}
       ${stepBody(b[pick], i + 1)}</div></li>`;
@@ -990,10 +992,12 @@ function bindDetail(r) {
         list.outerHTML = stepsHTML(r);
         return bindSteps();
       }
-      li.classList.toggle("done");
-      const set = new Set(store.get("steps." + r.id, []));
-      li.classList.contains("done") ? set.add(li.dataset.step) : set.delete(li.dataset.step);
-      store.set("steps." + r.id, [...set]);
+      const from = li.offsetHeight;
+      const done = li.classList.toggle("done");
+      done ? state.stepsDone.add(li.dataset.step) : state.stepsDone.delete(li.dataset.step);
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+        li.animate([{ height: from + "px" }, { height: li.offsetHeight + "px" }], { duration: 260, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+      navigator.vibrate?.(8);
     };
   };
   bindSteps();
@@ -1438,7 +1442,7 @@ function openMoreSheet(r) {
       if (m === "pdf") sharePdf(pdfFile, r);
       if (m === "open") window.open(url, "_blank");
       if (m === "share") navigator.share({ title: r.title, url }).catch(() => {});
-      if (m === "reset") { store.set("checked." + r.id, []); store.set("steps." + r.id, []); renderDetail(r.id); }
+      if (m === "reset") { store.set("checked." + r.id, []); state.stepsDone.clear(); renderDetail(r.id); }
       if (m === "photo") pickPhoto(r);
       if (m === "edit") editRecipe(r);
       if (m === "copy") editRecipe(r, { copy: true });

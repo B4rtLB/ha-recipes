@@ -505,6 +505,21 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await page.click('.step .seg [data-alt="1"]');
   ok((await page.$eval('.step .seg', (s) => s.closest('.step').textContent)).includes('roast it'), 'A/B switch shows the other way');
   await shot('28-alternative');
+  // crossing off steps: folds to one line, stays while the recipe is open, gone after closing it
+  const openHeight = await page.$eval('.step:has(.seg)', (e) => e.offsetHeight);
+  await page.click('.step:has(.seg) .num');
+  await page.click('.steps .step:first-child .num');
+  await page.waitForTimeout(500);
+  const folded = await page.$eval('.step:has(.seg)', (e) => ({ h: e.offsetHeight, done: e.classList.contains('done'),
+    line: getComputedStyle(e.querySelector('p')).textDecorationLine, seg: getComputedStyle(e.querySelector('.seg')).display }));
+  ok(folded.done && folded.h < 60 && folded.h < openHeight && folded.line === 'line-through' && folded.seg === 'none', `a crossed-off step folds up ${openHeight} to ${folded.h}`);
+  await shot('28b-steps-done');
+  const here = await page.evaluate(() => location.hash);
+  await page.evaluate(() => { location.hash = '#/'; });
+  await page.waitForSelector('.pl-row');
+  await page.evaluate((h) => { location.hash = h; }, here);
+  await page.waitForSelector('.detail .step .seg');
+  ok((await page.$$eval('.step.done', (e) => e.length)) === 0, 'closing the recipe resets the steps');
   await page.locator('.units').scrollIntoViewIfNeeded();
   await page.click('[data-units="original"]');
   ok((await page.$eval('#ings', (e) => e.querySelector('.qty').textContent)) === '1 cup', 'Original shows cups');
