@@ -492,7 +492,7 @@ function setupShuffleSwipe() {
     y0 = e.touches[0].clientY; t0 = Date.now();
   };
   const onMove = (e) => {
-    if (x0 == null || mode === "v") return;
+    if (x0 == null || mode === "v" || Hold.active) return;
     const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
     if (!mode) {
       if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
@@ -532,6 +532,7 @@ function setupShuffleSwipe() {
   if (!state.shuffle.hinted) { state.shuffle.hinted = true; toast("Swipe left for next, right for back", 3200); }
 }
 const Swipe = { horizontal: false };
+const Hold = { active: false }; // a side of the video is held (2x forward / rewind)
 const hasHorizontalScroller = (el) => !!el.closest(".scrub, .sheet, .dev-panel, .timers, .stepper");
 
 function emptyHTML() {
@@ -716,6 +717,7 @@ function heroHTML(r) {
       <video id="vid" playsinline webkit-playsinline preload="none" ${poster ? `poster="${esc(poster)}"` : ""} src="${esc(r.video_url)}"></video>
       <div class="top-fade"></div><div class="fade"></div>
       <div class="pull-hint" id="pullhint">${I.expand}<span>Pull for full screen</span></div>
+      <div class="speed-hint" id="speed" aria-hidden="true"><svg class="back" viewBox="0 0 24 24"><path d="M11.5 6v12L3 12zM21 6v12l-8.5-6z"/></svg><span>2x</span><svg class="fwd" viewBox="0 0 24 24"><path d="M12.5 6v12l8.5-6zM3 6v12l8.5-6z"/></svg></div>
       <div class="video-ui"><div class="scrub" id="scrub"><div class="scrub-track"><div class="scrub-fill" id="fill"></div></div></div>
         ${dur ? `<span class="vid-time" id="vtime">${dur}</span>` : ""}
         <button class="icon-btn glass press" id="full" aria-label="Full screen">${I.expand}</button>
@@ -1016,15 +1018,18 @@ function setupVideo() {
   const full = $("#full"), hint = $("#pullhint"), vtime = $("#vtime");
   const total = vtime ? vtime.textContent : "";
 
-  const sync = () => hero.classList.toggle("playing", !vid.paused && !vid.ended);
+  // While rewinding the video is paused underneath, but still counts as playing.
+  const sync = () => { if (!hero.classList.contains("rewinding")) hero.classList.toggle("playing", !vid.paused && !vid.ended); };
   const play = () => { hero.classList.add("started"); vid.play().catch(() => {}); };
   // No play button: tap the video (or its poster) to play / pause.
+  let held = false; // the press that is ending was a hold, not a tap
   hero.addEventListener("click", (e) => {
     if (e.target.closest(".video-ui, .pull-hint")) return;
+    if (held) { held = false; return; }
     vid.paused ? play() : vid.pause();
   });
   vid.onplay = sync; vid.onpause = sync;
-  vid.onended = () => { vid.currentTime = 0; sync(); };
+  vid.onended = () => { release(false); vid.currentTime = 0; sync(); };
   vid.ontimeupdate = () => {
     if (!vid.duration) return;
     fill.style.width = (vid.currentTime / vid.duration) * 100 + "%";
@@ -1042,12 +1047,79 @@ function setupVideo() {
   scrub.onpointerup = () => scrub.classList.remove("active");
   scrub.onclick = (e) => e.stopPropagation();
 
+  // ---- hold a side of the playing video, TikTok style: right 20% plays at 2x,
+  // left 20% rewinds at 2x. Releasing goes back to normal; a finger that moves
+  // (scroll, pull-down, swipe) cancels.
+  const HOLD_MS = 300, SIDE = 0.2;
+  let press = null;
+  const rewind = (p) => {
+    // iOS has no reliable negative playbackRate: seek backwards by the clock,
+    // one seek at a time, so slow seeks drop frames instead of losing speed.
+    const from = vid.currentTime, t0 = performance.now();
+    const step = (now) => {
+      const t = Math.max(0, from - Math.max(0, now - t0) / 500);
+      if (!vid.seeking && Math.abs(vid.currentTime - t) > 0.03) vid.currentTime = t;
+      p.raf = requestAnimationFrame(step);
+    };
+    p.raf = requestAnimationFrame(step);
+  };
+  const engage = () => {
+    const p = press;
+    if (!p || vid.paused || vid.ended || ScrollLock.on || Swipe.horizontal) return;
+    p.on = held = Hold.active = true;
+    p.muted = vid.muted; p.rate = vid.playbackRate;
+    hero.classList.add("holding");
+    if (p.dir > 0) vid.playbackRate = 2;
+    else { hero.classList.add("rewinding"); vid.muted = true; vid.pause(); rewind(p); }
+    navigator.vibrate?.(10);
+  };
+  const release = (resume = true) => {
+    const p = press;
+    if (!p) return;
+    press = null;
+    clearTimeout(p.timer);
+    if (!p.on) return;
+    Hold.active = false;
+    cancelAnimationFrame(p.raf);
+    hero.classList.remove("holding", "rewinding");
+    vid.playbackRate = p.rate;
+    vid.muted = p.muted;
+    if (p.dir < 0) { if (resume) play(); else sync(); }
+  };
+  hero.addEventListener("pointerdown", (e) => {
+    if (press) { release(); return; } // a second finger ends it
+    held = false;
+    if (!e.isPrimary || e.button > 0 || vid.paused || e.target.closest(".video-ui, .pull-hint")) return;
+    const rect = hero.getBoundingClientRect(), x = (e.clientX - rect.left) / rect.width;
+    const dir = x >= 1 - SIDE ? 1 : x <= SIDE ? -1 : 0;
+    if (dir) press = { id: e.pointerId, x: e.clientX, y: e.clientY, dir, on: false, timer: setTimeout(engage, HOLD_MS) };
+  });
+  const onPointerMove = (e) => {
+    if (!press || e.pointerId !== press.id) return;
+    // a resting thumb wobbles more once it is holding than before
+    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > (press.on ? 30 : 10)) release();
+  };
+  const onPointerEnd = (e) => { if (press && e.pointerId === press.id) release(); };
+  hero.addEventListener("touchmove", (e) => { if (Hold.active && e.cancelable) e.preventDefault(); }, { passive: false });
+  hero.addEventListener("contextmenu", (e) => e.preventDefault());
+  window.addEventListener("pointermove", onPointerMove);
+  window.addEventListener("pointerup", onPointerEnd);
+  window.addEventListener("pointercancel", onPointerEnd);
+  detailCleanup.push(() => {
+    release(false);
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerEnd);
+    window.removeEventListener("pointercancel", onPointerEnd);
+  });
+
   // Pause when scrolled away; never auto-resume (the user decides).
   const io = new IntersectionObserver(([entry]) => {
-    if (entry.intersectionRatio < 0.35 && !vid.paused) vid.pause();
+    if (entry.intersectionRatio >= 0.35) return;
+    release(false);
+    if (!vid.paused) vid.pause();
   }, { threshold: [0, 0.35, 1] });
   io.observe(hero);
-  const onHide = () => { if (document.hidden && !vid.paused) vid.pause(); };
+  const onHide = () => { if (!document.hidden) return; release(false); if (!vid.paused) vid.pause(); };
   document.addEventListener("visibilitychange", onHide);
   detailCleanup.push(() => { io.disconnect(); document.removeEventListener("visibilitychange", onHide); vid.pause(); vid.removeAttribute("src"); vid.load(); });
   void total;
@@ -1125,7 +1197,7 @@ function setupVideo() {
     pull = 0;
   };
   const onMove = (e) => {
-    if (startY == null || Swipe.horizontal) return;
+    if (startY == null || Swipe.horizontal || Hold.active) return;
     const dy = e.touches[0].clientY - startY;
     if (dy <= 0 || window.scrollY > 0) {
       if (pull) { pull = 0; hideHint(); animateTo(startH, () => { if (!isTall()) hero.style.height = ""; }); }

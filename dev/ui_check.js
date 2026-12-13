@@ -103,8 +103,89 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await page.mouse.click(200, 150);
   ok(await page.$eval('#vid', (v) => v.paused), 'second tap pauses');
 
-  // pull down at the top -> full screen (touch events through CDP; start above the scrub bar)
+  // hold a side of the playing video: right = 2x, left = rewind at 2x
   const cdp = await ctx.newCDPSession(page);
+  const touchAt = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+  const video = () => page.$eval('#vid', (v) => ({ paused: v.paused, rate: v.playbackRate, muted: v.muted, t: v.currentTime,
+    hint: getComputedStyle(document.querySelector('.speed-hint')).opacity, scroll: scrollY }));
+  const playFrom = (t) => page.$eval('#vid', async (v, t) => { v.currentTime = t; v.muted = false; await v.play(); }, t);
+  const holdChecks = async (where, y) => {
+    const W = page.viewportSize().width, right = W - 30, left = 30;
+    await playFrom(1);
+    await touchAt('touchStart', right, y);
+    await page.waitForTimeout(700);
+    let v = await video();
+    ok(v.rate === 2 && !v.paused && !v.muted && v.hint === '1', `${where}: hold right plays 2x ${JSON.stringify(v)}`);
+    await shot(`hold-forward-${where}`);
+    await touchAt('touchEnd');
+    await page.waitForTimeout(300);
+    v = await video();
+    ok(v.rate === 1 && !v.paused && v.hint === '0', `${where}: release is normal speed, still playing ${JSON.stringify(v)}`);
+
+    await playFrom(4.5);
+    await touchAt('touchStart', left, y);
+    await page.waitForTimeout(500);
+    const a = await video();
+    await page.waitForTimeout(800);
+    const b = await video();
+    await shot(`hold-rewind-${where}`);
+    ok(a.paused && a.muted && b.hint === '1' && a.t - b.t > 1.2 && a.t - b.t < 2.2, `${where}: hold left rewinds about 2x, muted (${a.t.toFixed(2)} -> ${b.t.toFixed(2)} in 0.8s)`);
+    ok(await page.$eval('#hero', (h) => h.classList.contains('playing')), `${where}: still looks playing while rewinding`);
+    await touchAt('touchEnd');
+    await page.waitForTimeout(300);
+    v = await video();
+    ok(!v.paused && !v.muted && v.rate === 1 && v.hint === '0', `${where}: release resumes with sound ${JSON.stringify(v)}`);
+
+    // mute state is kept
+    await page.$eval('#vid', (el) => { el.muted = true; });
+    await touchAt('touchStart', left, y);
+    await page.waitForTimeout(600);
+    await touchAt('touchEnd');
+    await page.waitForTimeout(200);
+    ok((await video()).muted, `${where}: a muted video stays muted after rewinding`);
+
+    // a tap on the side is still play / pause
+    await playFrom(1);
+    await touchAt('touchStart', right, y);
+    await touchAt('touchEnd');
+    await page.waitForTimeout(300);
+    ok((await video()).paused, `${where}: tap on the side still pauses`);
+  };
+  await holdChecks('hero', 250);
+  // only while playing
+  await touchAt('touchStart', 363, 250);
+  await page.waitForTimeout(600);
+  let held = await video();
+  ok(held.paused && held.rate === 1 && held.hint === '0', 'no hold gesture while paused');
+  await touchAt('touchEnd');
+  await page.$eval('#vid', (v) => v.pause());
+  // a finger that moves is a scroll or swipe, not a hold
+  await playFrom(1);
+  await touchAt('touchStart', 363, 300);
+  for (let y = 300; y >= 240; y -= 15) { await touchAt('touchMove', 363, y); await page.waitForTimeout(16); }
+  await page.waitForTimeout(600);
+  held = await video();
+  ok(held.rate === 1 && held.hint === '0', `moving before the hold cancels it ${JSON.stringify(held)}`);
+  await touchAt('touchEnd');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(300);
+  await playFrom(1);
+  await touchAt('touchStart', 363, 200);
+  await page.waitForTimeout(500);
+  await touchAt('touchMove', 363, 215);
+  ok((await video()).rate === 2, 'a little wobble keeps the hold');
+  for (let y = 215; y <= 300; y += 15) { await touchAt('touchMove', 363, y); await page.waitForTimeout(16); }
+  await page.waitForTimeout(300); // the indicator fades out
+  held = await video();
+  ok(held.rate === 1 && held.hint === '0', `dragging away ends the hold ${JSON.stringify(held)}`);
+  await touchAt('touchEnd');
+  await page.waitForTimeout(800);
+  if (await page.$eval('#hero', (h) => h.classList.contains('tall'))) await page.click('#full');
+  await page.waitForTimeout(700);
+  await page.$eval('#vid', (v) => { v.pause(); v.muted = false; });
+
+  // pull down at the top -> full screen (touch events through CDP; start above the scrub bar)
   const touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 200, y }] });
   await touch('touchStart', 150);
   for (let y = 150; y <= 400; y += 20) { await touch('touchMove', y); await page.waitForTimeout(16); }
@@ -114,6 +195,9 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   const tall = await page.$eval('#hero', (h) => [h.classList.contains('tall'), h.offsetHeight, innerHeight]);
   ok(tall[0] && tall[1] === tall[2], `pull opens full screen ${tall}`);
   await shot('6-full-screen');
+  await holdChecks('fullscreen', 420);
+  ok(await page.$eval('#hero', (h) => h.classList.contains('tall')), 'holding leaves full screen open');
+  await page.$eval('#vid', (v) => v.pause());
 
   // scroll away -> folds back once at rest, content stays in place
   await page.evaluate(() => window.scrollTo(0, 1200));
