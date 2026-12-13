@@ -10,6 +10,8 @@ window.RecipeEditor = (env) => {
   const LETTERS = "ABCDEFGH";
   const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 5H7a3 3 0 0 0-3 3v9"/></svg>';
 
+  const ICON_PASTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="5" y="4.5" width="14" height="16.5" rx="2.5"/><path d="M9 4.5V3h6v1.5"/></svg>';
+
   let recipe = null, draft = null, initial = "", root = null, seq = 0, undoTimer = null;
   const key = () => "k" + Date.now().toString(36) + (++seq);
 
@@ -106,16 +108,26 @@ window.RecipeEditor = (env) => {
           <span id="ed-serv">${servingsLabel()}</span><button class="press" data-serv="1" aria-label="More servings">${I.plus}</button></div></div>
         <h2>Ingredients</h2>
         <div id="ed-groups">${draft.groups.map(groupHTML).join("")}</div>
-        <div class="ed-more"><button class="ed-add" data-act="addgroup">${I.plus}Add section</button>
+        <div class="ed-more">${pasteSectionButton()}<button class="ed-add" data-act="addgroup">${I.plus}Add section</button>
           <button class="ed-add" data-act="copy">${ICON_COPY}Copy from another recipe</button></div>
         <h2>Steps</h2>
         <div data-steps>${stepsHTML()}</div>
         <button class="ed-add" data-act="addstep">${I.plus}Add step</button>
+        <button class="ed-add" data-act="copysteps">${ICON_COPY}Copy steps</button>${pasteStepsButton()}
         <h2>Tips</h2>
         <div class="ed-lbl">My tips</div><textarea class="field" rows="3" data-my aria-label="My tips">${esc(draft.myTips)}</textarea>
         <div class="ed-lbl">From the source</div><textarea class="field" rows="3" data-src aria-label="Tips from the source">${esc(draft.sourceTips)}</textarea>
       </div>
       <div class="ed-undo" hidden><span></span><button>Undo</button></div>`;
+  }
+  const clipboard = () => store.get("clipboard", {});
+  function pasteSectionButton() {
+    const c = clipboard().section;
+    return c ? `<button class="ed-add" data-act="pastesection">${ICON_PASTE}Paste “${esc(c.name || c.title)}” (${c.items.length})</button>` : "";
+  }
+  function pasteStepsButton() {
+    const c = clipboard().steps;
+    return c ? `<button class="ed-add" data-act="pastesteps">${ICON_PASTE}Paste ${c.steps.length} step${c.steps.length === 1 ? "" : "s"} from ${esc(c.title)}</button>` : "";
   }
   const servingsLabel = () => draft.servings ? `${draft.servings} serving${draft.servings === 1 ? "" : "s"}` : "– servings";
 
@@ -215,12 +227,14 @@ window.RecipeEditor = (env) => {
   function groupSheet(group) {
     const i = draft.groups.indexOf(group);
     openSheet(`<div class="menu">
+      <button data-m="copy">${ICON_COPY}Copy section</button>
       ${i > 0 ? '<button data-m="up">↑&nbsp; Move section up</button>' : ""}
       ${i < draft.groups.length - 1 ? '<button data-m="down">↓&nbsp; Move section down</button>' : ""}
       <button data-m="del" class="danger">${I.trash}Delete section</button></div>`,
     (sh, close) => $$("[data-m]", sh).forEach((b) => b.onclick = () => {
       const m = b.dataset.m;
       close();
+      if (m === "copy") return copySection(group);
       const change = () => {
         draft.groups.splice(i, 1);
         if (m === "up") draft.groups.splice(i - 1, 0, group);
@@ -231,7 +245,96 @@ window.RecipeEditor = (env) => {
     }));
   }
 
-  // Copy: pick a recipe, then the sections and steps to take along.
+  // ---------------------------------------------------------------- copy and paste
+  // The app's own clipboard (one section and one set of steps), kept on the device so it works
+  // across recipes. The same text also goes to the phone's clipboard, for Notes or Messages.
+
+  function scaled(it, factor) {
+    if (factor === 1 || it.qty == null) return { ...it };
+    const times = (v) => (v == null ? null : Math.round(v * factor * 100) / 100);
+    return { ...it, qty: times(it.qty), qty_max: times(it.qty_max), original: it.original ? env.scaleOriginal(it.original, factor) : null };
+  }
+
+  function putOnClipboard(slot, value, text, message) {
+    store.set("clipboard", { ...clipboard(), [slot]: { ...value, title: draft.title, servings: draft.servings } });
+    navigator.clipboard?.writeText(text).catch(() => {});
+    paint();
+    toast(message);
+  }
+
+  function copySection(group) {
+    const items = group.items.filter((i) => i.line.trim()).map((i) => ({ line: i.line, it: i.was && i.line === lineOf(i.was) ? i.was : i.read }));
+    if (!items.length) return toast("This section is empty");
+    const name = group.name.trim();
+    putOnClipboard("section", { name, items }, [name, ...items.map((i) => i.line)].filter(Boolean).join("\n"), "Section copied");
+  }
+
+  // a section or steps from a recipe for another number of people: ask before pasting
+  function withFactor(servings, paste) {
+    const factor = draft.servings && servings ? draft.servings / servings : 1;
+    if (factor === 1) return paste(1);
+    openSheet(`<h3>Amounts</h3><p class="hint">This was written for ${servings} serving${servings === 1 ? "" : "s"}, this recipe is for ${draft.servings}.</p>
+      <div class="actions"><button class="btn plain press" data-f="1">Keep as written</button><button class="btn primary press" data-f="${factor}">Scale to ${draft.servings}</button></div>`,
+    (sh, close) => $$("[data-f]", sh).forEach((b) => b.onclick = () => { close(); paste(Number(b.dataset.f)); }));
+  }
+
+  function pasted(keys) {
+    paint(); remember();
+    setTimeout(() => flash(keys), 450); // after the page is unpinned
+  }
+
+  function pasteSection() {
+    const c = clipboard().section;
+    withFactor(c.servings, (factor) => {
+      const name = c.name || (draft.groups.length ? c.title : "");
+      const items = c.items.map((x) => (x.it ? newItem(scaled(x.it, factor)) : { k: key(), was: null, line: x.line, read: null }));
+      const group = { k: key(), name, items };
+      draft.groups.push(group);
+      pasted([group.k]);
+    });
+  }
+
+  function pasteSteps() {
+    const added = clipboard().steps.steps.map((s) => {
+      const step = newStep(s);
+      step.manual = !s.auto; step.auto = !!s.auto;
+      return step;
+    });
+    if (added.length && !draft.steps.length) added[0].alt = false;
+    draft.steps.push(...added);
+    pasted(added.map((s) => s.k));
+  }
+
+  function copyStepsSheet() {
+    const list = blocks().filter((b) => b.some((s) => s.text.trim()));
+    if (!list.length) return toast("There are no steps to copy");
+    const check = `<span class="check">${I.check}</span>`;
+    openSheet(`<h3>Copy Steps</h3>
+      <ul class="ingredients ed-parts">${list.map((b, i) => `<li class="ing done" data-cs="${i}">${check}<span class="txt">${b.map((s) => esc(s.text)).join("<small>or</small>")}</span></li>`).join("")}</ul>
+      <div class="actions"><button class="btn plain press" data-all>None</button><button class="btn primary press" data-ok></button></div>`,
+    (sh, close) => {
+      const ok = $("[data-ok]", sh), all = $("[data-all]", sh);
+      const count = () => {
+        const n = $$("[data-cs].done", sh).length;
+        ok.disabled = !n;
+        ok.textContent = n ? `Copy ${n} step${n === 1 ? "" : "s"}` : "Nothing selected";
+        all.textContent = n ? "None" : "All";
+      };
+      count();
+      $$("li.ing", sh).forEach((li) => li.onclick = () => { li.classList.toggle("done"); count(); });
+      all.onclick = () => { const on = !$$("[data-cs].done", sh).length; $$("li.ing", sh).forEach((li) => li.classList.toggle("done", on)); count(); };
+      ok.onclick = () => {
+        const chosen = $$("[data-cs].done", sh).map((li) => list[li.dataset.cs]);
+        const steps = chosen.flatMap((b) => b.filter((s) => s.text.trim()).map((s, i) => ({
+          text: s.text, tip: s.tip, label: s.label, alt: i > 0, timers: s.timers, manual_timers: s.manual, auto: s.auto,
+        })));
+        close();
+        putOnClipboard("steps", { steps }, steps.map((s) => s.text).join("\n\n"), `${chosen.length} step${chosen.length === 1 ? "" : "s"} copied`);
+      };
+    });
+  }
+
+  // Copy from another recipe: pick it, then the sections and steps to take along.
   function copySheet() {
     const others = env.recipes().filter((r) => r.status === "ready" && r.id !== recipe.id);
     openSheet(`<h3>Copy from…</h3>
@@ -274,15 +377,10 @@ window.RecipeEditor = (env) => {
       $$("[data-sc]", sh).forEach((b) => b.onclick = () => { scale = b.dataset.sc === "1"; $$("[data-sc]", sh).forEach((x) => x.classList.toggle("on", x === b)); });
       ok.onclick = () => {
         const added = [];
-        const scaled = (it) => {
-          if (!scale || it.qty == null) return { ...it };
-          const times = (v) => (v == null ? null : Math.round(v * factor * 100) / 100);
-          return { ...it, qty: times(it.qty), qty_max: times(it.qty_max), original: it.original ? env.scaleOriginal(it.original, factor) : null };
-        };
         $$("[data-pg].done", sh).forEach((li) => {
           const g = groups[li.dataset.pg];
           const name = g.name || (draft.groups.length ? source.title || "" : "");
-          const group = { k: key(), name, items: g.items.map((it) => newItem(scaled(it))) };
+          const group = { k: key(), name, items: g.items.map((it) => newItem(scaled(it, scale ? factor : 1))) };
           draft.groups.push(group);
           added.push(group.k);
         });
@@ -295,7 +393,7 @@ window.RecipeEditor = (env) => {
         close();
         paint(); remember();
         setTimeout(() => flash(added), 450); // after the page is unpinned
-        toast("Copied. Nothing is saved until Done.");
+        toast("Copied into this recipe");
       };
     });
   }
@@ -369,6 +467,9 @@ window.RecipeEditor = (env) => {
       return $(`[data-step="${row.dataset.step}"] [data-tip]`, root).focus();
     }
     if (act === "copy") return copySheet();
+    if (act === "copysteps") return copyStepsSheet();
+    if (act === "pastesection") return pasteSection();
+    if (act === "pastesteps") return pasteSteps();
     if (act === "cancel") {
       if (dirty() && !window.confirm("Discard your changes?")) return;
       forget();

@@ -463,6 +463,38 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   ok((await page.$$eval('.editor [data-group]', (e) => e.length)) === sections + 1, 'a section was copied in');
   await shot('27-copied');
 
+  // copy a section and steps, then paste them into another recipe
+  const sectionCount = () => page.$$eval('.editor [data-group]', (e) => e.length);
+  await page.locator('.editor [data-gmenu]').first().click();
+  await page.waitForTimeout(600);
+  await shot('27b-section-menu');
+  await page.click('.sheet [data-m="copy"]');
+  await page.waitForSelector('[data-act="pastesection"]');
+  await page.waitForTimeout(500);
+  await page.click('[data-act="copysteps"]');
+  await page.waitForSelector('.sheet [data-cs]');
+  await page.waitForTimeout(600);
+  await shot('27c-copy-steps');
+  await page.click('.sheet [data-ok]');
+  await page.waitForSelector('[data-act="pastesteps"]');
+  await page.waitForTimeout(500);
+  const before1 = [await sectionCount(), await page.$$eval('.editor [data-step]', (e) => e.length)];
+  await page.click('[data-act="pastesection"]');
+  ok((await sectionCount()) === before1[0] + 1, 'a copied section is pasted');
+  await page.locator('[data-act="pastesteps"]').click();
+  ok((await page.$$eval('.editor [data-step]', (e) => e.length)) === before1[1] * 2, 'copied steps are pasted, alternatives included');
+  await page.waitForTimeout(900);
+  await shot('27d-pasted');
+  // take the pasted ones out again, so the rest of the checks see the recipe as before
+  await page.locator('.editor [data-gmenu]').last().click();
+  await page.waitForTimeout(500);
+  await page.click('.sheet [data-m="del"]');
+  await page.waitForTimeout(500);
+  for (let i = 0; i < before1[1]; i++) await page.locator('.editor [data-step] [data-del]').last().click();
+  const hidden = await page.$eval('#toast', (e) => e.getBoundingClientRect().bottom);
+  await page.waitForTimeout(2600);
+  ok((await page.$eval('#toast', (e) => e.getBoundingClientRect().bottom)) <= 0, `a gone message is fully off screen ${hidden}`);
+
   await page.click('[data-act="done"]');
   await page.waitForSelector('.detail .step .seg');
   let rec = await stored();

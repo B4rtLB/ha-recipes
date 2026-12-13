@@ -579,7 +579,7 @@ select.field {
 
 #toast {
   position: fixed; left: 50%; top: calc(var(--safe-top) + 10px); z-index: 80;
-  transform: translate(-50%, -140%); transition: transform 0.5s var(--spring);
+  transform: translate(-50%, calc(-100% - var(--safe-top) - 24px)); transition: transform 0.5s var(--spring);
   padding: 13px 20px; border-radius: 24px; font-size: 15px; font-weight: 600; max-width: calc(100% - 40px);
   text-align: center;
 }
