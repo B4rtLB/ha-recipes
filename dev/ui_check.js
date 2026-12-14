@@ -111,9 +111,13 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   const playFrom = (t) => page.$eval('#vid', async (v, t) => { v.currentTime = t; v.muted = false; await v.play(); }, t);
   const holdChecks = async (where, y) => {
     const W = page.viewportSize().width, right = W - 30, left = 30;
+    // 2x starts with a jump over the speed-change freeze (last measured 0.5 s)
+    await page.evaluate(() => localStorage.setItem('recipes.ffStall', '0.5'));
     await playFrom(1);
     await touchAt('touchStart', right, y);
     await page.waitForTimeout(700);
+    const ff = await page.evaluate(() => [document.querySelector('#vid').currentTime, +localStorage.getItem('recipes.ffStall')]);
+    ok(ff[0] > 2.6 && ff[1] < 0.5 && ff[1] > 0.2, `${where}: 2x jumps ahead and remembers the freeze ${ff.map((n) => n.toFixed(2))}`);
     let v = await video();
     ok(v.rate === 2 && !v.paused && !v.muted && v.hint === '1', `${where}: hold right plays 2x ${JSON.stringify(v)}`);
     await shot(`hold-forward-${where}`);

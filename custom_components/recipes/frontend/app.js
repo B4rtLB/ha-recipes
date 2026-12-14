@@ -1100,13 +1100,29 @@ function setupVideo() {
     };
     p.raf = requestAnimationFrame(step);
   };
+  // iPhone freezes for a moment when the speed changes. Jump ahead by what 2x
+  // would have covered meanwhile, so it feels like a skip, not a stop. How long
+  // the freeze takes is measured on every hold and used for the next one.
+  const forward = (p) => {
+    const stall = store.get("ffStall", 0.4), skip = stall >= 0.1 ? stall * 2 : 0;
+    vid.playbackRate = 2;
+    if (skip && vid.currentTime + skip < vid.duration - 0.5) vid.currentTime += skip;
+    const from = vid.currentTime, t0 = performance.now();
+    const next = (cb) => { if (vid.requestVideoFrameCallback) p.vfc = vid.requestVideoFrameCallback(cb); else p.raf = requestAnimationFrame(() => cb()); };
+    const watch = (_, frame) => {
+      // a picture past the jump target is on screen: playing again
+      if ((frame ? frame.mediaTime : vid.currentTime) <= from + 0.05) return next(watch);
+      store.set("ffStall", Math.min(0.8, (stall + (performance.now() - t0) / 1000) / 2));
+    };
+    next(watch);
+  };
   const engage = () => {
     const p = press;
     if (!p || vid.paused || vid.ended || ScrollLock.on || Swipe.horizontal) return;
     p.on = held = Hold.active = true;
     p.muted = vid.muted; p.rate = vid.playbackRate;
     hero.classList.add("holding");
-    if (p.dir > 0) vid.playbackRate = 2;
+    if (p.dir > 0) forward(p);
     else { hero.classList.add("rewinding"); vid.muted = true; vid.pause(); rewind(p); }
     navigator.vibrate?.(10);
   };
@@ -1118,6 +1134,7 @@ function setupVideo() {
     if (!p.on) return;
     Hold.active = false;
     cancelAnimationFrame(p.raf);
+    if (p.vfc) vid.cancelVideoFrameCallback(p.vfc);
     hero.classList.remove("holding", "rewinding");
     vid.playbackRate = p.rate;
     vid.muted = p.muted;
