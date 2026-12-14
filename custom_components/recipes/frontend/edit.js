@@ -35,7 +35,7 @@ window.RecipeEditor = (env) => {
   const newItem = (was = null) => ({ k: key(), was, line: was ? lineOf(was) : "", read: was });
   const newStep = (s = {}) => ({
     k: key(), text: s.text || "", tip: s.tip || "", label: s.label || "", alt: !!s.alt,
-    timers: (s.timers || []).map((t) => ({ ...t })), manual: !!s.manual_timers, auto: false,
+    timers: (s.timers || []).map((t) => ({ ...t })), manual: !!s.manual_timers, auto: false, uses: s.uses || [],
     orig: { text: s.text || "", timers: (s.timers || []).map((t) => ({ ...t })) },
   });
 
@@ -57,7 +57,7 @@ window.RecipeEditor = (env) => {
       })).filter((g) => g.items.length),
       steps: d.steps.filter((s) => s.text.trim()).map((s) => ({
         text: s.text.trim(), tip: s.tip.trim(), label: s.label.trim(), alt: s.alt,
-        manual_timers: s.manual, ...(s.auto ? {} : { timers: s.timers }),
+        manual_timers: s.manual, uses: s.uses, ...(s.auto ? {} : { timers: s.timers }),
       })),
     };
   }
@@ -328,7 +328,7 @@ window.RecipeEditor = (env) => {
       ok.onclick = () => {
         const chosen = $$("[data-cs].done", sh).map((li) => list[li.dataset.cs]);
         const steps = chosen.flatMap((b) => b.filter((s) => s.text.trim()).map((s, i) => ({
-          text: s.text, tip: s.tip, label: s.label, alt: i > 0, timers: s.timers, manual_timers: s.manual, auto: s.auto,
+          text: s.text, tip: s.tip, label: s.label, alt: i > 0, timers: s.timers, manual_timers: s.manual, auto: s.auto, uses: s.uses,
         })));
         close();
         putOnClipboard("steps", { steps }, steps.map((s) => s.text).join("\n\n"), `${chosen.length} step${chosen.length === 1 ? "" : "s"} copied`);

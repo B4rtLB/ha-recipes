@@ -815,6 +815,49 @@ function metricAmount(it, factor) {
   if (it.unit) qty += " " + unitLabel(it.unit, (it.qty_max ?? it.qty) * factor);
   return qty;
 }
+// The amount behind an ingredient named in a step ("hoisin sauce (4 tbsp)"). The read says which
+// words stand for which ingredient; the amount comes from the list, so servings and units apply.
+// Anything doubtful shows nothing. Same rules as step_texts in pdf.py.
+const PART_BEFORE = /(?:\b(?:half|rest|remaining|remainder|some|part|quarter|third)(?:\s+of)?(?:\s+the)?|\d\s*(?:g|kg|ml|l|tsp|tbsp)?(?:\s+of)?(?:\s+the)?)\s*$/i;
+// "into each bowl": the listed total is not what goes into one
+const PER_PORTION = /\b(?:each|every|per|divide\w*)\b(?:\s+[\w-]+){0,2}?\s+(?:bowls?|plates?|servings?|persons?|portions?|glass(?:es)?)\b|\bdivid(?:e|ed|ing)\b/i;
+const sentenceAt = (text, at) => {
+  const start = Math.max(...[". ", "! ", "? "].map((m) => text.lastIndexOf(m, at) + 1), 0);
+  const stop = text.slice(at).search(/[.!?](?:\s|$)/);
+  return text.slice(start, stop < 0 ? text.length : at + stop);
+};
+const low = (s) => String(s || "").trim().toLowerCase();
+function linkedItem(r, use) {
+  const all = (r.ingredient_groups || []).flatMap((g) => g.items.map((it) => [g, it])).filter(([, it]) => low(it.name) === low(use.name));
+  const inGroup = all.filter(([g]) => low(g.name) === low(use.group));
+  const found = inGroup.length ? inGroup : all;
+  return found.length === 1 ? found[0][1] : null;
+}
+function stepTexts(r, factor, units) {
+  // an ingredient linked in two different steps would be counted twice: show it in neither
+  const seen = new Map();
+  stepBlocks(r).forEach((b, i) => b.forEach((s) => (s.uses || []).forEach((u) => {
+    const it = linkedItem(r, u);
+    if (it) seen.set(it, (seen.get(it) ?? i) === i ? i : -1);
+  })));
+  return new Map((r.steps || []).map((s) => {
+    const found = [];
+    (s.uses || []).forEach((u) => {
+      const it = linkedItem(r, u);
+      if (!it || it.qty == null || seen.get(it) === -1) return;
+      const words = u.as.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const m = new RegExp(`(?<![\\p{L}\\d])${words}(?![\\p{L}\\d])`, "iu").exec(s.text);
+      if (!m || PART_BEFORE.test(s.text.slice(0, m.index)) || PER_PORTION.test(sentenceAt(s.text, m.index))) return;
+      const end = m.index + m[0].length;
+      if (/^\s*\(/.test(s.text.slice(end)) || found.some((f) => m.index < f.end && end > f.start)) return;
+      found.push({ start: m.index, end, amount: units === "original" && it.original ? scaleOriginal(it.original, factor) : metricAmount(it, factor) });
+    });
+    let html = "", at = 0;
+    found.sort((a, b) => a.end - b.end).forEach((f) => { html += esc(s.text.slice(at, f.end)) + ` <span class="amt">(${esc(f.amount)})</span>`; at = f.end; });
+    return [s, html + esc(s.text.slice(at))];
+  }));
+}
+
 function ingredientHTML(it, factor = 1, units = "metric") {
   const source = units === "original" && it.original;
   const qty = source ? scaleOriginal(it.original, factor) : metricAmount(it, factor);
@@ -861,7 +904,8 @@ function openShoppingSheet(r) {
 
 function stepsHTML(r) {
   const picked = store.get("alt." + r.id, {});
-  const stepBody = (s, n) => `<p>${esc(s.text)}</p>
+  const texts = stepTexts(r, r.servings ? store.get("servings." + r.id, r.servings) / r.servings : 1, unitsMode(r));
+  const stepBody = (s, n) => `<p>${texts.get(s)}</p>
       ${(s.timers || []).length ? `<div class="timers">${s.timers.map((t) =>
         `<button class="timer-chip glass press" data-timer="${t.seconds}" data-label="${esc(t.label || "Step " + n)}">${I.timer}${esc(secondsLabel(t.seconds))}</button>`).join("")}</div>` : ""}
       ${s.tip ? `<div class="tipline"><b>Tip</b> · ${esc(s.tip)}</div>` : ""}`;
@@ -1002,6 +1046,7 @@ function bindDetail(r) {
     store.set("units." + r.id, b.dataset.units);
     $$("[data-units]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
     $("#ings").innerHTML = ingredientsHTML(r, factorNow());
+    redrawSteps();
   });
   $$("[data-serv]").forEach((b) => b.onclick = () => {
     const cur = store.get("servings." + r.id, r.servings);
@@ -1009,7 +1054,11 @@ function bindDetail(r) {
     store.set("servings." + r.id, next);
     $("#serv").textContent = `${next} serving${next === 1 ? "" : "s"}`;
     $("#ings").innerHTML = ingredientsHTML(r, next / r.servings);
+    redrawSteps();
   });
+
+  // the amounts in the steps follow the servings and the units
+  const redrawSteps = () => { const list = $("ol.steps"); if (list) { list.outerHTML = stepsHTML(r); bindSteps(); } };
 
   // steps + timers (one handler on the list: it is redrawn when another way is picked)
   const bindSteps = () => {

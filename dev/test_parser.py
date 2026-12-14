@@ -136,6 +136,39 @@ def edit_cases():
         [b"1\xbd" in text, b"(1A)" in text, b"(OVEN)" in text, b"secret" in text], [True, True, True, False]
 
 
+def amount_cases() -> None:
+    """Amounts behind ingredients in steps: scaled from the list, and nothing when in doubt."""
+    pdf = load("pdf")
+
+    def item(name: str, qty: float, unit: str) -> dict:
+        return {"qty": qty, "qty_max": None, "unit": unit, "name": name, "note": None, "original": None}
+
+    groups = [
+        {"name": "Sauce", "items": [item("hoisin sauce", 4, "tbsp"), item("vinegar", 1, "tsp"), item("oil", 2, "tbsp")]},
+        {"name": "Bowl", "items": [item("vinegar", 3, "tsp")]},
+    ]
+
+    def use(words: str, name: str, group: str | None = "Sauce") -> dict:
+        return {"as": words, "name": name, "group": group}
+
+    def texts(steps: list, factor: float = 1) -> list:
+        return pdf.step_texts({"ingredient_groups": groups, "steps": steps}, factor, "metric")
+
+    text = "Add Hoisin sauce and vinegar."
+    step = {"text": text, "uses": [use("hoisin sauce", "hoisin sauce"), use("vinegar", "vinegar")]}
+    assert texts([step]) == ["Add Hoisin sauce (4 tbsp) and vinegar (1 tsp)."], texts([step])
+    assert texts([step], 2) == ["Add Hoisin sauce (8 tbsp) and vinegar (2 tsp)."], texts([step], 2)
+    for unsure in ("Add half of the oil.", "Add the remaining oil.", "Add 1 tbsp of the oil.", "Add the boiled water.", "Put the oil into each deep bowl.",
+                   "Divide the oil over the plates."):
+        assert texts([{"text": unsure, "uses": [use("oil", "oil")]}]) == [unsure], unsure
+    twice = [{"text": "Heat the oil.", "uses": [use("oil", "oil")]}, {"text": "Add oil.", "uses": [use("oil", "oil")]}]
+    assert texts(twice) == ["Heat the oil.", "Add oil."]
+    either = [dict(twice[0]), dict(twice[1], alt=True)]
+    assert texts(either) == ["Heat the oil (2 tbsp).", "Add oil (2 tbsp)."]
+    assert texts([{"text": text, "uses": [use("vinegar", "vinegar", "Gone")]}]) == [text]  # two vinegars
+    print("amounts in steps: ok")
+
+
 def read_cases():
     """What the AI writes about tips and alternative methods survives the clean-up."""
     sys.path.insert(0, str(ROOT.parent.parent))
@@ -176,6 +209,7 @@ def main():
                 print(f"FAIL {label}\n  want {json.dumps(case['expected'], ensure_ascii=False)}\n  got  {json.dumps(got, ensure_ascii=False)}")
         if update:
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
+    amount_cases()
     for label, got, want in [*edit_cases(), *read_cases()]:
         total += 1
         if got != want:

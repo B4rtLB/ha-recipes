@@ -126,6 +126,24 @@ def _timers(value: Any) -> list[dict[str, Any]]:
     return timers
 
 
+def clean_uses(value: Any) -> list[dict[str, Any]]:
+    """Which words in a step stand for which ingredient, so the app can show the amount.
+
+    ``as`` is the wording in the step, ``group`` and ``name`` point at the ingredient.
+    Anything that is not complete is dropped: without a link no amount is shown.
+    """
+    uses = []
+    for use in value if isinstance(value, list) else []:
+        if not isinstance(use, dict):
+            continue
+        words, name, group = use.get("as"), use.get("name"), use.get("group")
+        if not (isinstance(words, str) and words.strip() and isinstance(name, str) and name.strip()):
+            continue
+        group = group.strip()[:100] if isinstance(group, str) and group.strip() else None
+        uses.append({"as": words.strip()[:100], "group": group, "name": name.strip()[:500]})
+    return uses[:30]
+
+
 def clean_steps(value: Any) -> list[dict[str, Any]]:
     """Steps. Without "timers" the timers come from the text.
 
@@ -148,6 +166,8 @@ def clean_steps(value: Any) -> list[dict[str, Any]]:
             step["label"] = label
         if raw.get("alt") and steps:
             step["alt"] = True
+        if uses := clean_uses(raw.get("uses")):
+            step["uses"] = uses
         steps.append(step)
     return steps
 

@@ -628,3 +628,4 @@ select.field {
 .photo-empty { color: var(--label-2); font-size: 14px; }
 .hero-add { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; z-index: 2; }
 .hero-add svg { width: 16px; height: 16px; }
+.step .amt { color: var(--label-2); }

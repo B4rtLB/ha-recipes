@@ -367,6 +367,93 @@ def scale_original(text: str, factor: float) -> str:
     return _NUMBER.sub(scaled, text)
 
 
+_PART_BEFORE = re.compile(
+    r"(?:\b(?:half|rest|remaining|remainder|some|part|quarter|third)(?:\s+of)?(?:\s+the)?"
+    r"|\d\s*(?:g|kg|ml|l|tsp|tbsp)?(?:\s+of)?(?:\s+the)?)\s*$",
+    re.IGNORECASE,
+)
+
+
+# "into each bowl": the listed total is not what goes into one
+_PER_PORTION = re.compile(
+    r"\b(?:each|every|per|divide\w*)\b(?:\s+[\w-]+){0,2}?\s+(?:bowls?|plates?|servings?|persons?|portions?|glass(?:es)?)\b"
+    r"|\bdivid(?:e|ed|ing)\b",
+    re.IGNORECASE,
+)
+
+
+def _sentence_at(text: str, at: int) -> str:
+    start = max(0, *(text.rfind(mark, 0, at + len(mark)) + 1 for mark in (". ", "! ", "? ")))
+    stop = re.search(r"[.!?](?:\s|$)", text[at:])
+    return text[start : at + stop.start() if stop else len(text)]
+
+
+def _low(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def amount_text(item: dict[str, Any], factor: float, units: str) -> str:
+    """"4 tbsp", as in the ingredient list."""
+    if units == "original" and item.get("original"):
+        return scale_original(item["original"], factor)
+    if item.get("qty") is None:
+        return ""
+    unit = item.get("unit")
+    qty = format_qty(item["qty"] * factor, unit)
+    if item.get("qty_max") is not None:
+        qty += "–" + format_qty(item["qty_max"] * factor, unit)
+    if unit:
+        amount = (item.get("qty_max") or item["qty"]) * factor
+        qty += " " + (PLURAL.get(unit, unit) if amount > 1 else unit)
+    return qty
+
+
+def _linked_item(recipe: dict[str, Any], use: dict[str, Any]) -> dict[str, Any] | None:
+    found = [
+        (group, item)
+        for group in recipe.get("ingredient_groups") or []
+        for item in group.get("items") or []
+        if _low(item.get("name")) == _low(use.get("name"))
+    ]
+    in_group = [pair for pair in found if _low(pair[0].get("name")) == _low(use.get("group"))]
+    found = in_group or found
+    return found[0][1] if len(found) == 1 else None
+
+
+def step_texts(recipe: dict[str, Any], factor: float, units: str) -> list[str]:
+    """Step texts with the amount behind each linked ingredient; same rules as stepTexts in app.js."""
+    steps = recipe.get("steps") or []
+    # an ingredient linked in two different steps would be counted twice: show it in neither
+    seen: dict[int, int] = {}
+    block = -1
+    for step in steps:
+        if not (step.get("alt") and block >= 0):
+            block += 1
+        for use in step.get("uses") or []:
+            if (item := _linked_item(recipe, use)) is not None:
+                seen[id(item)] = block if seen.get(id(item), block) == block else -1
+
+    texts = []
+    for step in steps:
+        text = str(step.get("text") or "")
+        found: list[tuple[int, int, str]] = []
+        for use in step.get("uses") or []:
+            item = _linked_item(recipe, use)
+            if item is None or item.get("qty") is None or seen.get(id(item)) == -1:
+                continue
+            match = re.search(rf"(?<![^\W_]){re.escape(use['as'])}(?![^\W_])", text, re.IGNORECASE)
+            if not match or _PART_BEFORE.search(text[: match.start()]) or _PER_PORTION.search(_sentence_at(text, match.start())):
+                continue
+            start, end = match.span()
+            if text[end:].lstrip().startswith("(") or any(start < b and end > a for a, b, _ in found):
+                continue
+            found.append((start, end, amount_text(item, factor, units)))
+        for _, end, amount in sorted(found, key=lambda f: f[1], reverse=True):
+            text = f"{text[:end]} ({amount}){text[end:]}"
+        texts.append(text)
+    return texts
+
+
 def step_numbers(steps: list[dict[str, Any]]) -> list[str]:
     """1, 2, 3A, 3B, 4: a step with "alt" is another way of doing the one before it."""
     blocks: list[list[dict[str, Any]]] = []
@@ -528,8 +615,9 @@ def recipe_pdf(
     if steps:
         heading_block("Steps")
         numbers = step_numbers(steps)
+        texts = step_texts(recipe, factor, units)
         for index, (number, step) in enumerate(zip(numbers, steps, strict=True), 1):
-            lines = wrap([(step.get("text"), 14, False, WHITE)], CW - 36)
+            lines = wrap([(texts[index - 1], 14, False, WHITE)], CW - 36)
             label = clean(step.get("label")).upper() if number[-1:].isalpha() else ""
             timers = [seconds_label(int(t["seconds"])) for t in step.get("timers") or [] if t.get("seconds")]
             pdf.ensure(min(21 * len(lines) + (28 if timers else 0) + (16 if label else 0) + 18, 300))

@@ -12,7 +12,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from . import parser
+from . import edit, parser
 from .const import LANGUAGES, TAG_GROUPS
 
 _LOGGER = logging.getLogger(__name__)
@@ -29,7 +29,8 @@ user's own note: it wins on amounts, the caption fills in missing steps.
 and concise.
 - Metric only: convert cups, oz, lb, fl oz, inches and °F to g, kg, ml, l, cm and °C. Cups \
 of flour, sugar, rice and similar dry goods become grams when you are confident, otherwise ml. \
-Keep tsp and tbsp. In step text write converted temperatures as "200 °C (400 °F)".
+Keep tsp and tbsp as they are (Dutch "tl" = tsp, \
+"el" = tbsp): they are not converted. In step text write converted temperatures as "200 °C (400 °F)".
 - "original": only for an ingredient you converted: its amount and unit exactly as the source \
 wrote them ("7 oz", "1 1/2 cups"), nothing else. Otherwise null. The app can switch between \
 metric and these original amounts.
@@ -42,15 +43,35 @@ swaps the source offers ("or tofu") go in "note".
 source's own headings or a clear split in the source. Short names ("Salad", "Peanut sauce"), \
 because a whole group can be copied into another recipe. A dish without components is one \
 group with "name": null. An ingredient used in two components is listed in both.
-- Steps: keep the order and all details, one step per instruction. Don't repeat the \
-ingredient list inside steps.
-- "tip": advice from the source that belongs to that one step ("don't crowd the pan"), one \
-short sentence, else null. Advice about the whole dish (storing, serving, variations) goes in \
-"source_notes". Never write tips of your own and never put a tip in both places.
+- Steps: one step per STAGE of cooking, never one per sentence or line of the source. A stage \
+is what you do in one go: preparing one thing (dry, crumble and season it), everything that \
+happens in one pan or appliance until you leave it, assembling and serving. Cutting and \
+grating belong to the step that uses the result, unless it must happen earlier. Start a new \
+step when the pan, bowl or appliance changes, or after a wait during which you do something \
+else; preheating is its own step. A step is 1-3 sentences. Most home recipes fit in 5-9 \
+steps; use more only when there are really more stages. Keep the source's order, details and \
+amounts; times and temperatures stay in the step text. Don't repeat the ingredient list \
+inside steps.
+- "tip": anything in the source that helps with that one step but is not an action everyone \
+takes: advice ("don't crowd the pan"), an optional extra ("add pickled greens here if you \
+have them": it goes in the tip, not in the step text), how to tell it is ready, "serve at once". One short sentence, else null. Never \
+make such a remark a step of its own. Advice about the whole dish (storing, serving \
+suggestions, variations) goes in "source_notes". Never write tips of your own and never put a \
+tip in both places.
+- "uses": the app shows the amount behind an ingredient named in a step, taken from the \
+ingredient list and scaled with the servings. So don't write ingredient amounts in the step \
+text. For every ingredient that a step adds with its WHOLE listed amount, give "as" (the words \
+in that step's text, copied exactly), "group" (the group's name, or null) and "name" (exactly \
+the ingredient's "name"). Leave it out when the step uses only part of it, when the same \
+ingredient is divided over several steps or over bowls, plates or portions, or when unsure. Only when a step uses part, write \
+that part in the text ("add 1 tbsp of the oil").
 - Alternatives: only when the source gives two ways to do the SAME thing (oven or air fryer, \
-stove or slow cooker). Write each way as ONE step, directly after each other; the second (and \
-third) has "alt": true, and each has a "label" of 1-2 words ("Oven", "Air fryer"). The app \
-shows them as a switch. All other steps: "alt": false, "label": null.
+stove or slow cooker). The part that differs gets its own step: shared preparation goes in the \
+step before it. Write each way as ONE complete step with its own temperature, time and timer, \
+directly after each other. A short remark such as "can also be done in the oven at 200 °C" is \
+such a second way; it takes the same time as the first unless the source says otherwise. EVERY way has a "label" of 1-2 words, also the first ("Air fryer", \
+"Oven"); the second (and third) also has "alt": true. The app shows them as a switch. All \
+other steps: "alt": false, "label": null.
 - Timers: for every explicit waiting or cooking time in a step (bake 25 min, simmer 10-15 \
 minutes, marinate overnight = 8 h) add a timer in seconds (range: lower bound) with a 1-3 \
 word label ("Simmer sauce"). None for vague times ("until golden").
@@ -82,7 +103,7 @@ OUTPUT SHAPE
     ]}}
   ],
   "steps": [
-    {{"text": "string", "timers": [{{"seconds": 600, "label": "Simmer"}}], "tip": null, "alt": false, "label": null}}
+    {{"text": "Add the chicken and simmer.", "timers": [{{"seconds": 600, "label": "Simmer"}}], "tip": null, "alt": false, "label": null, "uses": [{{"as": "chicken", "group": null, "name": "chicken thigh"}}]}}
   ],
   "tags": ["<tag from the list>"],
   "source_notes": "string or null (general tips and variations from the source worth keeping)"
@@ -404,6 +425,8 @@ def normalize(data: dict[str, Any]) -> dict[str, Any]:
                 cleaned[key] = value[:limit]
         if step.get("alt") is True and steps:
             cleaned["alt"] = True
+        if uses := edit.clean_uses(step.get("uses")):
+            cleaned["uses"] = uses
         steps.append(cleaned)
 
     # A name only means something on a switch between two ways.
