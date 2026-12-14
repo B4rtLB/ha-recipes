@@ -482,6 +482,20 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await page.click('.sheet [data-ok]');
   await page.waitForSelector('[data-act="pastesteps"]');
   await page.waitForTimeout(500);
+  // the same paste from a section's own menu puts it right below that section
+  const names = () => page.$$eval('.editor [data-group]', (e) => e.map((g) => g.outerHTML.match(/data-group="([^"]*)"/)[1]));
+  const order0 = await names();
+  await page.locator('.editor [data-gmenu]').first().click();
+  await page.waitForTimeout(600);
+  await shot('27b2-paste-below');
+  await page.click('.sheet [data-m="paste"]');
+  await page.waitForTimeout(900);
+  const now = await names();
+  ok(now.length === order0.length + 1 && now[0] === order0[0] && now.slice(2).join() === order0.slice(1).join(), 'paste below lands right under that section');
+  await page.locator('.editor [data-gmenu]').nth(1).click();
+  await page.waitForTimeout(500);
+  await page.click('.sheet [data-m="del"]');
+  await page.waitForTimeout(500);
   const before1 = [await sectionCount(), await page.$$eval('.editor [data-step]', (e) => e.length)];
   await page.click('[data-act="pastesection"]');
   ok((await sectionCount()) === before1[0] + 1, 'a copied section is pasted');

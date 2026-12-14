@@ -49,7 +49,7 @@ Open work is in `TODO.md`.
 - Steps are one per cooking stage, not one per source line; optional extras and remarks are step tips.
 - Tips: `my_notes` ("My tips", also editable straight from the recipe page), a per-step `tip`, and `source_notes` ("From the source").
 - Units: "Metric | Original" above the ingredients when an item has `original`; per recipe, per device; the PDF and shopping list follow it. `scaleOriginal` (app.js) and `scale_original` (pdf.py) must stay the same.
-- Copy and paste: a section (its ••• menu) or chosen steps (Copy steps) go to the app's own clipboard (localStorage, one section and one set of steps) and can be pasted into any recipe in the editor; the text also goes to the phone's clipboard.
+- Copy and paste: a section (its ••• menu) or chosen steps (Copy steps) go to the app's own clipboard (localStorage, one section and one set of steps) and can be pasted into any recipe in the editor (the button under the sections adds at the end, a section's ••• menu pastes right below it); the text also goes to the phone's clipboard.
 - The name of an alternative is a boxed field ("Name on the switch"), so it does not read as a heading.
 - Copy from another recipe: from the editor, pick a recipe, tick sections and steps; a copy, not a link, optionally scaled to this recipe's servings.
 - Versions (`recipe["versions"]`, never sent to the app; it gets `restore`: "original" | "mine" | null): the first edit keeps the original; "Read recipe again" and the developer view's apply on an edited recipe keep "mine". Step tips move to the matching new step, else to My tips. ••• restores either one.

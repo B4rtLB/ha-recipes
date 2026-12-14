@@ -227,9 +227,10 @@ window.RecipeEditor = (env) => {
   }
 
   function groupSheet(group) {
-    const i = draft.groups.indexOf(group);
+    const i = draft.groups.indexOf(group), clip = clipboard().section;
     openSheet(`<div class="menu">
       <button data-m="copy">${ICON_COPY}Copy section</button>
+      ${clip ? `<button data-m="paste">${ICON_PASTE}Paste “${esc(clip.name || clip.title)}” below</button>` : ""}
       ${i > 0 ? '<button data-m="up">↑&nbsp; Move section up</button>' : ""}
       ${i < draft.groups.length - 1 ? '<button data-m="down">↓&nbsp; Move section down</button>' : ""}
       <button data-m="del" class="danger">${I.trash}Delete section</button></div>`,
@@ -237,6 +238,7 @@ window.RecipeEditor = (env) => {
       const m = b.dataset.m;
       close();
       if (m === "copy") return copySection(group);
+      if (m === "paste") return pasteSection(group);
       const change = () => {
         draft.groups.splice(i, 1);
         if (m === "up") draft.groups.splice(i - 1, 0, group);
@@ -285,13 +287,14 @@ window.RecipeEditor = (env) => {
     setTimeout(() => flash(keys), 450); // after the page is unpinned
   }
 
-  function pasteSection() {
+  // at the end, or right below the section whose menu was used
+  function pasteSection(after) {
     const c = clipboard().section;
     withFactor(c.servings, (factor) => {
       const name = c.name || (draft.groups.length ? c.title : "");
       const items = c.items.map((x) => (x.it ? newItem(scaled(x.it, factor)) : { k: key(), was: null, line: x.line, read: null }));
       const group = { k: key(), name, items };
-      draft.groups.push(group);
+      draft.groups.splice(after ? draft.groups.indexOf(after) + 1 : draft.groups.length, 0, group);
       pasted([group.k]);
     });
   }
