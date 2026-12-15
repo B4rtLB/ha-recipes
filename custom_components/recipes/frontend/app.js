@@ -207,7 +207,7 @@ const state = {
   stepsDone: new Set(),
   libraryY: 0, // where the library was scrolled to when a recipe was opened
   loadedAt: 0,
-  shuffle: null, // {pool, queue, last, busy}: set while a shuffle session runs
+  shuffle: null, // {pool, queue, hist, pos, busy, full}: set while a shuffle session runs
   admin: false,
 };
 let pollTimer = null;
@@ -243,7 +243,7 @@ const ScrollLock = {
 
 async function loadList() {
   const data = await api("");
-  state.recipes = data.recipes;
+  state.recipes = data.recipes.filter((r) => !deleting.has(r.id) && pendingDelete?.item.id !== r.id);
   state.loadedAt = Date.now();
   schedulePoll();
   return state.recipes;
@@ -266,6 +266,7 @@ function schedulePoll() {
 // ------------------------------------------------------------------ router
 function route() {
   const m = location.hash.match(/^#\/r\/([\w-]+)/);
+  if (location.hash === "#/shuffle") return { name: "shuffle" };
   return m ? { name: "detail", id: m[1] } : { name: "library" };
 }
 
@@ -275,9 +276,10 @@ async function render() {
   ScrollLock.unlock();
   resetTicks(); // another page: the recipe was closed
   const r = route();
-  if (r.name === "detail" && $(".library")) state.libraryY = window.scrollY;
-  if (r.name !== "detail") state.shuffle = null; // leaving to the library ends a shuffle session
+  if (r.name !== "library" && $(".library")) state.libraryY = window.scrollY;
+  if (r.name === "library") state.shuffle = null; // leaving to the library ends a shuffle session
   if (r.name === "detail") return renderDetail(r.id);
+  if (r.name === "shuffle") return renderShuffle();
   if (!state.recipes) return renderLibrary(true);
   // Show the list we have at once; waiting for the server here left the closed recipe on screen.
   renderLibrary(false, true);
@@ -406,23 +408,39 @@ async function renderLibrary(fetch_ = true, enter = fetch_) {
 }
 
 // ------------------------------------------------------------------ playlists
-// A row of tiles between the filter chips and the grid. Shuffle opens a random
-// recipe (of the filtered list) and starts a session. In a session a swipe from
-// right to left goes forward (through the history, then on to a new random
-// recipe), a swipe from left to right goes back through the last 5. The other
-// tile is a placeholder.
+// A row of tiles between the filter chips and the grid. Shuffle opens a deck of
+// random recipes (of the filtered list): one card fills the screen with the
+// photo, tags, title, stars and time. A swipe from right to left goes forward
+// (through the history, then on to a new random recipe), a swipe from left to
+// right goes back through the last 5. A tap on the photo plays the video, a tap
+// on the text opens the recipe, and Delete clears out a recipe on the spot.
+// The other tile is a placeholder.
 const HISTORY = 5; // how many recipes you can go back
+const UNDO_MS = 6000;
+
+// Without a course filter Shuffle answers "what shall we eat?": recipes that are
+// only a snack, dessert, baking or sauce stay out. No course tag counts as a meal.
+const COURSES = TAG_GROUPS[0][1];
+const MEAL_COURSES = ["Main", "Breakfast", "Lunch"];
+function isMeal(r) {
+  const courses = (r.tags || []).filter((t) => COURSES.includes(t));
+  return !courses.length || courses.some((t) => MEAL_COURSES.includes(t));
+}
 
 function shufflePool() {
   const ready = (r) => r.status === "ready";
-  const filtered = visibleRecipes().filter(ready);
-  return filtered.length ? filtered : (state.recipes || []).filter(ready);
+  let list = visibleRecipes().filter(ready);
+  if (!list.length) list = (state.recipes || []).filter(ready);
+  if ([...state.filters].some((t) => groupOf(t) === "Course")) return list;
+  const meals = list.filter(isMeal);
+  return meals.length ? meals : list;
 }
 
 function playlistsHTML() {
   if (state.searching || !(state.recipes || []).some((r) => r.status === "ready")) return "";
-  const n = shufflePool().length;
-  const sub = `${n} recipe${n === 1 ? "" : "s"}${state.filters.size && visibleRecipes().some((r) => r.status === "ready") ? " · filtered" : ""}`;
+  const pool = shufflePool(), n = pool.length;
+  const word = pool.every(isMeal) ? "meal" : "recipe";
+  const sub = `${n} ${word}${n === 1 ? "" : "s"}${state.filters.size && visibleRecipes().some((r) => r.status === "ready") ? " · filtered" : ""}`;
   return `<div class="section-head"><h2>Playlists</h2></div>
   <div class="pl-row" role="list">
     <button class="pl-card" role="listitem" data-pl="shuffle" aria-label="Shuffle, ${esc(sub)}">
@@ -443,128 +461,277 @@ function shuffleBag(ids, last) {
   return a;
 }
 
+const listItem = (id) => (state.recipes || []).find((r) => r.id === id);
+const aliveIds = () => new Set((state.recipes || []).filter((r) => r.status === "ready").map((r) => r.id));
+
 function nextShuffleId() {
   const sh = state.shuffle;
   if (!sh) return null;
-  const alive = new Set((state.recipes || []).filter((r) => r.status === "ready").map((r) => r.id));
-  const last = sh.hist[sh.hist.length - 1];
-  if (!sh.queue.length) sh.queue = shuffleBag(sh.pool.filter((id) => alive.has(id)), last);
+  const alive = aliveIds();
+  if (!sh.queue.length) sh.queue = shuffleBag(sh.pool.filter((id) => alive.has(id)), sh.hist[sh.hist.length - 1]);
   let id;
   while ((id = sh.queue.shift()) && !alive.has(id)) { /* deleted meanwhile */ }
   return id || null;
 }
 
-function startSession(kind, pool, first) {
-  state.shuffle = { kind, pool, queue: first ? [first, ...shuffleBag(pool.filter((i) => i !== first), first)] : [], hist: [], pos: 0, busy: false, hinted: false };
-  const id = nextShuffleId();
-  state.shuffle.hist = [id];
-  location.hash = "#/r/" + id;
+function newShuffle() {
+  const pool = shufflePool().map((r) => r.id);
+  if (!pool.length) return null;
+  state.shuffle = { pool, queue: [], hist: [], pos: 0, busy: false, hinted: false, full: new Map() };
+  state.shuffle.hist = [nextShuffleId()];
+  return state.shuffle;
 }
 
 function startShuffle() {
-  const pool = shufflePool().map((r) => r.id);
-  if (!pool.length) { toast("Nothing to shuffle yet"); return; }
-  startSession("shuffle", pool);
+  if (!newShuffle()) { toast("Nothing to shuffle yet"); return; }
+  location.hash = "#/shuffle";
 }
 
-const detailParts = (det) => [...det.children].filter((c) => !c.matches(".nav-bar, .nav-float")); // fixed children must not sit inside a transform
+// The list has no video link, so each card fetches the whole recipe (and the next one ahead).
+function fullRecipe(id) {
+  const sh = state.shuffle;
+  if (!sh.full.has(id)) sh.full.set(id, api("/" + id).catch(() => { sh.full.delete(id); return null; }));
+  return sh.full.get(id);
+}
+
+async function renderShuffle() {
+  if (!state.recipes) await loadList().catch(() => {});
+  if (route().name !== "shuffle") return;
+  if (!state.shuffle && !(state.recipes && newShuffle())) { location.replace("#/"); return; }
+  const sh = state.shuffle;
+  sh.busy = false;
+  sh.full.clear(); // it may have been changed on its own page
+  // drop what was deleted meanwhile
+  const alive = aliveIds(), current = sh.hist[sh.pos];
+  sh.hist = sh.hist.filter((id) => alive.has(id));
+  sh.pos = Math.max(0, sh.hist.includes(current) ? sh.hist.indexOf(current) : Math.min(sh.pos, sh.hist.length - 1));
+  if (!sh.hist.length) { const id = nextShuffleId(); if (id) sh.hist = [id]; }
+  $("#app").innerHTML = `<main class="deck page">
+    <div class="deck-top">
+      <button class="icon-btn glass press" data-act="back" aria-label="Back">${I.back}</button>
+      <div class="deck-name">Shuffle</div>
+    </div>
+    <div class="undo glass dense hidden" id="undo"><span></span><button class="press">Undo</button></div>
+    <div class="deck-stage" id="stage"></div>
+    <div class="deck-actions">
+      <button class="chip glass press deck-delete" data-act="deck-delete">${I.trash}<span>Delete</span></button>
+    </div>
+  </main>`;
+  window.scrollTo(0, 0);
+  $('[data-act="back"]').onclick = () => { if (history.length > 1) history.back(); else location.hash = "#/"; };
+  $('[data-act="deck-delete"]').onclick = deleteCard;
+  drawCard();
+  setupDeck();
+}
+
+function cardFacts(r) {
+  return r.total_min ? `<div class="facts"><div class="fact glass"><span class="k">Total</span><span class="v">${minutesLabel(r.total_min)}${r.estimated ? "<small> est.</small>" : ""}</span></div></div>` : "";
+}
+
+function drawCard(dir = 0) {
+  const stage = $("#stage");
+  if (!stage) return;
+  stopCardVideo();
+  const id = state.shuffle.hist[state.shuffle.pos], r = id && listItem(id);
+  $(".deck-delete").classList.toggle("hidden", !r);
+  if (!r) { stage.innerHTML = `<div class="empty">${I.pot}<h3>Nothing left to shuffle</h3></div>`; return; }
+  const tags = (r.tags || []).slice(0, 3).map((t) => esc(tagLabel(t))).join(" · ");
+  const rating = r.rating || 0;
+  stage.innerHTML = `<article class="deck-card ${dir ? (dir > 0 ? "slide-in" : "slide-in-back") : ""}" data-id="${r.id}">
+    <div class="deck-art" id="art">${r.image_url ? `<img src="${esc(r.image_url)}" alt="">` : genArt(r.title, true)}
+      ${r.has_video ? `<span class="badge glass">${I.play}</span>` : ""}<div class="fade"></div></div>
+    <a class="deck-info" href="#/r/${r.id}">
+      ${tags ? `<div class="eyebrow">${tags}</div>` : ""}
+      <h1 class="title">${esc(r.title || "Untitled")}</h1>
+      <div class="rating" role="img" aria-label="${rating ? rating + " of 5 stars" : "Not rated"}">${[1, 2, 3, 4, 5].map((n) =>
+        `<span class="star ${n <= rating ? "on" : ""}">${n <= rating ? I.starOn : I.starOff}</span>`).join("")}</div>
+      ${cardFacts(r)}
+    </a>
+  </article>`;
+  if (r.has_video) addCardVideo(r.id);
+  peekNext();
+}
+
+function peekNext() {
+  const sh = state.shuffle;
+  if (sh.pos === sh.hist.length - 1 && !sh.queue.length) {
+    sh.queue = shuffleBag(sh.pool.filter((id) => aliveIds().has(id)), sh.hist[sh.pos]);
+  }
+  const next = sh.hist[sh.pos + 1] || sh.queue[0];
+  if (next && listItem(next)) fullRecipe(next);
+}
+
+// Tap the photo to play or pause, as on the recipe page.
+async function addCardVideo(id) {
+  const r = await fullRecipe(id);
+  const card = $(`.deck-card[data-id="${id}"]`), art = card && $(".deck-art", card);
+  if (!r || !r.video_url || !art) return;
+  const poster = r.poster_url || r.image_url;
+  $(".fade", art).insertAdjacentHTML("beforebegin", `<video playsinline webkit-playsinline preload="none" ${poster ? `poster="${esc(poster)}"` : ""} src="${esc(r.video_url)}"></video>`);
+  art.insertAdjacentHTML("beforeend", `<button class="icon-btn glass press deck-mute" aria-label="Mute">${I.soundOn}</button>`);
+  const vid = $("video", art), mute = $(".deck-mute", art);
+  const sync = () => art.classList.toggle("playing", !vid.paused && !vid.ended);
+  vid.onplay = sync; vid.onpause = sync;
+  vid.onended = () => { vid.currentTime = 0; sync(); };
+  art.onclick = () => {
+    if (!vid.paused) return vid.pause();
+    art.classList.add("started");
+    vid.play().catch(() => {});
+  };
+  mute.onclick = (e) => { e.stopPropagation(); vid.muted = !vid.muted; mute.innerHTML = vid.muted ? I.soundOff : I.soundOn; };
+}
+
+function stopCardVideo() {
+  const vid = $(".deck-art video");
+  if (vid) { vid.pause(); vid.removeAttribute("src"); vid.load(); }
+}
 
 // dir: 1 = forward (swipe right to left), -1 = back (left to right)
 async function shuffleGo(dir) {
-  const sh = state.shuffle, det = $(".detail");
-  if (!sh || sh.busy || !det) return;
-  let id, pos = sh.pos + dir, fresh = false;
-  if (dir < 0) {
-    if (sh.pos <= 0) { swipeReset(det); return; }
-    id = sh.hist[pos];
-  } else if (pos < sh.hist.length) {
-    id = sh.hist[pos];
-  } else {
-    if (sh.pool.length < 2) { toast("That's the only recipe in this shuffle"); swipeReset(det); return; }
-    id = nextShuffleId(); fresh = true;
-    if (!id || id === sh.hist[sh.pos]) { swipeReset(det); return; }
+  const sh = state.shuffle, card = $(".deck-card");
+  if (!sh || sh.busy || !card) return;
+  let pos = sh.pos + dir;
+  if (dir < 0 && pos < 0) return swipeReset(card);
+  if (pos >= sh.hist.length) {
+    const id = aliveIds().size > 1 && sh.pool.length > 1 ? nextShuffleId() : null;
+    if (!id || id === sh.hist[sh.pos]) { toast("That's the only recipe in this shuffle"); return swipeReset(card); }
+    sh.hist.push(id);
+    if (sh.hist.length > HISTORY + 1) { sh.hist.shift(); pos--; }
   }
   sh.busy = true;
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const parts = detailParts(det);
-  const fetched = api("/" + id).catch((err) => { toast(err.message); return null; });
-  if (!reduce) {
-    parts.forEach((c) => { c.style.transition = "transform 0.22s var(--ease), opacity 0.22s var(--ease)"; c.style.transform = `translateX(${-dir * 60}vw)`; c.style.opacity = "0"; });
-    await new Promise((res) => setTimeout(res, 230));
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    card.style.transition = "transform 0.2s var(--ease), opacity 0.2s var(--ease)";
+    card.style.transform = `translateX(${-dir * 60}vw)`; card.style.opacity = "0";
+    await new Promise((res) => setTimeout(res, 210));
   }
-  const r = await fetched;
-  if (!r || route().name !== "detail" || !state.shuffle) { sh.busy = false; parts.forEach((c) => { c.style.transform = c.style.opacity = c.style.transition = ""; }); return; }
-  if (fresh) { sh.hist.push(id); if (sh.hist.length > HISTORY + 1) { sh.hist.shift(); pos--; } }
-  sh.pos = pos;
-  history.replaceState(null, "", "#/r/" + id); // Back goes to the library, not through the shuffle
-  resetTicks();
-  cleanupDetail();
-  $("#sheet-root").innerHTML = "";
-  await renderDetail(id, { slide: dir, data: r });
   sh.busy = false;
+  if (state.shuffle !== sh || route().name !== "shuffle") return;
+  sh.pos = pos;
+  drawCard(dir);
 }
 
-function swipeReset(det) {
-  detailParts(det).forEach((c) => { c.style.transition = "transform 0.3s var(--spring), opacity 0.3s"; c.style.transform = ""; c.style.opacity = ""; });
-  setTimeout(() => [...det.children].forEach((c) => { c.style.transition = ""; }), 320);
+function swipeReset(card) {
+  card.style.transition = "transform 0.3s var(--spring), opacity 0.3s"; card.style.transform = ""; card.style.opacity = "";
 }
 
-// Swipes while a shuffle session runs. Only a clearly horizontal move counts, so
-// vertical scrolling, the hero pull-down and the video scrub bar keep working;
-// the page follows the finger a little as feedback.
-function setupShuffleSwipe() {
-  if (!state.shuffle) return;
-  const det = $(".detail");
-  det.classList.add("shuffling");
+// Deleting from the deck asks nothing, so it must be easy to take back: the
+// recipe is only hidden until the Undo bar goes (or the deck is left).
+let pendingDelete = null; // {item, index, pos, inPool, timer}
+
+function dropFromShuffle(id) {
+  const sh = state.shuffle;
+  const before = sh.hist.slice(0, sh.pos).filter((x) => x === id).length;
+  sh.hist = sh.hist.filter((x) => x !== id);
+  sh.pool = sh.pool.filter((x) => x !== id);
+  sh.queue = sh.queue.filter((x) => x !== id);
+  sh.full.delete(id);
+  sh.pos -= before;
+}
+
+function deleteCard() {
+  const sh = state.shuffle;
+  if (!sh || sh.busy) return;
+  const id = sh.hist[sh.pos], index = (state.recipes || []).findIndex((r) => r.id === id);
+  if (index < 0) return;
+  commitDelete(); // the one before is final now
+  const item = state.recipes[index];
+  pendingDelete = { item, index, pos: sh.pos, inPool: sh.pool.includes(id), timer: setTimeout(commitDelete, UNDO_MS) };
+  state.recipes.splice(index, 1);
+  dropFromShuffle(id);
+  if (sh.pos >= sh.hist.length) {
+    const next = nextShuffleId();
+    if (next) sh.hist.push(next);
+    sh.pos = Math.max(0, sh.hist.length - 1);
+  }
+  navigator.vibrate?.(10);
+  drawCard(1);
+  const bar = $("#undo");
+  $("span", bar).textContent = `Deleted “${item.title || "recipe"}”`;
+  $("button", bar).onclick = undoDelete;
+  bar.classList.remove("hidden");
+}
+
+function undoDelete() {
+  const p = pendingDelete, sh = state.shuffle;
+  if (!p || !sh) return;
+  pendingDelete = null;
+  clearTimeout(p.timer);
+  $("#undo")?.classList.add("hidden");
+  if (!listItem(p.item.id)) state.recipes.splice(p.index, 0, p.item);
+  if (p.inPool) sh.pool.push(p.item.id);
+  sh.pos = Math.min(p.pos, sh.hist.length);
+  sh.hist.splice(sh.pos, 0, p.item.id);
+  drawCard(-1);
+}
+
+const deleting = new Set(); // sent to the server, or about to be: not shown in the list
+async function commitDelete() {
+  const p = pendingDelete;
+  if (!p) return;
+  pendingDelete = null;
+  clearTimeout(p.timer);
+  $("#undo")?.classList.add("hidden");
+  const id = p.item.id;
+  deleting.add(id);
+  try { await api("/" + id, { method: "DELETE", keepalive: true }); } // also when the app is being closed
+  catch (err) { toast(err.message); }
+  deleting.delete(id);
+}
+
+// Swipes and arrow keys. Only a clearly horizontal move counts; the deck does not scroll.
+function setupDeck() {
+  const deck = $(".deck");
   let x0 = null, y0 = 0, t0 = 0, mode = "";
-  const onStart = (e) => {
+  deck.addEventListener("touchstart", (e) => {
     mode = "";
-    x0 = e.touches.length === 1 && !state.shuffle?.busy && !ScrollLock.on && !hasHorizontalScroller(e.target) ? e.touches[0].clientX : null;
+    x0 = e.touches.length === 1 && !state.shuffle?.busy ? e.touches[0].clientX : null;
     y0 = e.touches[0].clientY; t0 = Date.now();
-  };
-  const onMove = (e) => {
-    if (x0 == null || mode === "v" || Hold.active) return;
+  }, { passive: true });
+  deck.addEventListener("touchmove", (e) => {
+    const card = $(".deck-card");
+    if (x0 == null || mode === "v" || !card) return;
     const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
     if (!mode) {
       if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-      mode = Math.abs(dx) > Math.abs(dy) * 1.6 ? "h" : "v";
+      mode = Math.abs(dx) > Math.abs(dy) * 1.2 ? "h" : "v";
       if (mode === "v") return;
     }
     if (e.cancelable) e.preventDefault();
-    Swipe.horizontal = true;
-    const sh = state.shuffle, canBack = sh.pos > 0;
-    const px = dx < 0 ? dx * 0.55 : dx * (canBack ? 0.55 : 0.12);
-    detailParts(det).forEach((c) => { c.style.transition = "none"; c.style.transform = `translateX(${px}px)`; c.style.opacity = String(1 - Math.min(0.5, Math.abs(px) / 320)); });
-  };
+    const px = dx < 0 ? dx * 0.55 : dx * (state.shuffle.pos > 0 ? 0.55 : 0.12);
+    card.style.transition = "none"; card.style.transform = `translateX(${px}px)`;
+    card.style.opacity = String(1 - Math.min(0.5, Math.abs(px) / 320));
+  }, { passive: false });
   const onEnd = (e) => {
     const wasH = mode === "h";
     const dx = (e.changedTouches?.[0]?.clientX ?? x0) - (x0 ?? 0);
     const fast = Math.abs(dx) > 40 && Date.now() - t0 < 260;
-    x0 = null; mode = ""; Swipe.horizontal = false;
+    x0 = null; mode = "";
     if (!wasH) return;
-    if (dx < -90 || (fast && dx < 0)) shuffleGo(1);
-    else if (dx > 90 || (fast && dx > 0)) shuffleGo(-1);
-    else swipeReset(det);
+    if (e.type !== "touchcancel" && (dx < -90 || (fast && dx < 0))) shuffleGo(1);
+    else if (e.type !== "touchcancel" && (dx > 90 || (fast && dx > 0))) shuffleGo(-1);
+    else if ($(".deck-card")) swipeReset($(".deck-card"));
   };
+  deck.addEventListener("touchend", onEnd);
+  deck.addEventListener("touchcancel", onEnd);
   const onKey = (e) => {
-    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) return;
     if (e.key === "ArrowRight") shuffleGo(1); else if (e.key === "ArrowLeft") shuffleGo(-1);
   };
-  document.addEventListener("touchstart", onStart, { passive: true });
-  document.addEventListener("touchmove", onMove, { passive: false });
-  document.addEventListener("touchend", onEnd);
-  document.addEventListener("touchcancel", onEnd);
+  const onHide = () => {
+    if (!document.hidden) return;
+    $(".deck-art video")?.pause();
+    commitDelete();
+  };
   document.addEventListener("keydown", onKey);
+  document.addEventListener("visibilitychange", onHide);
   detailCleanup.push(() => {
-    document.removeEventListener("touchstart", onStart); document.removeEventListener("touchmove", onMove);
-    document.removeEventListener("touchend", onEnd); document.removeEventListener("touchcancel", onEnd);
     document.removeEventListener("keydown", onKey);
+    document.removeEventListener("visibilitychange", onHide);
+    stopCardVideo();
+    commitDelete();
   });
   if (!state.shuffle.hinted) { state.shuffle.hinted = true; toast("Swipe left for next, right for back", 3200); }
 }
-const Swipe = { horizontal: false };
 const Hold = { active: false }; // a side of the video is held (2x forward / rewind)
-const hasHorizontalScroller = (el) => !!el.closest(".scrub, .sheet, .dev-panel, .timers, .stepper");
 
 function emptyHTML() {
   if ((state.recipes || []).length === 0) {
@@ -655,16 +822,14 @@ async function renderDetail(id, opts = {}) {
   catch (err) { if (shown()) toast(err.message); else app.innerHTML = errorSplash(err); return; }
   if (route().id !== id) return;
   state.current = r;
-  const again = shown() && !opts.slide, y = again ? window.scrollY : 0;
+  const again = shown(), y = again ? window.scrollY : 0;
   cleanupPage();
   app.innerHTML = detailHTML(r);
   const page = $(".detail");
   page.dataset.id = id;
   if (again) page.classList.remove("page"); // no entrance animation for a page that is already there
   window.scrollTo(0, y);
-  if (opts.slide) { const d = $(".detail"); d.classList.remove("page"); d.classList.add(opts.slide > 0 ? "slide-in" : "slide-in-back"); }
   bindDetail(r);
-  setupShuffleSwipe();
   // Wide screens: the developer sidebar sits next to the recipe (admins, until closed).
   if (Dev.el) Dev.open(r);
   else adminReady.then(() => { if (state.admin && Dev.wide() && store.get("dev", true) && route().id === id) Dev.open(r); });
@@ -1167,7 +1332,7 @@ function setupVideo() {
   };
   const engage = () => {
     const p = press;
-    if (!p || vid.paused || vid.ended || ScrollLock.on || Swipe.horizontal) return;
+    if (!p || vid.paused || vid.ended || ScrollLock.on) return;
     p.on = held = Hold.active = true;
     p.muted = vid.muted; p.rate = vid.playbackRate;
     hero.classList.add("holding");
@@ -1300,7 +1465,7 @@ function setupVideo() {
     pull = 0;
   };
   const onMove = (e) => {
-    if (startY == null || Swipe.horizontal || Hold.active) return;
+    if (startY == null || Hold.active) return;
     const dy = e.touches[0].clientY - startY;
     if (dy <= 0 || window.scrollY > 0) {
       if (pull) { pull = 0; hideHint(); animateTo(startH, () => { if (!isTall()) hero.style.height = ""; }); }
@@ -1628,6 +1793,7 @@ async function removeRecipe(r) {
   if (!window.confirm(`Delete “${r.title || "this recipe"}”?`)) return;
   try { await api("/" + r.id, { method: "DELETE" }); } catch (err) { return toast(err.message); }
   state.recipes = (state.recipes || []).filter((x) => x.id !== r.id);
+  if (state.shuffle) { dropFromShuffle(r.id); history.back(); return; } // back to the deck
   location.hash = "#/";
 }
 
@@ -1854,6 +2020,8 @@ async function boot() {
     if (document.hidden) return;
     if (!state.shuffle) state.filters.clear(); // opening the app again shows everything
     if (route().name === "library") renderLibrary(true);
+    // old media links can expire
+    if (route().name === "shuffle" && state.shuffle && Date.now() - state.loadedAt > 3600e3) loadList().then(() => { state.shuffle?.full.clear(); drawCard(); }).catch(() => {});
   });
 }
 
