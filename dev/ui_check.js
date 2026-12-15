@@ -265,9 +265,9 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   ok(x0 > 0, `row scrolls horizontally (${x0})`);
   await page.$eval('.pl-row', (r) => { r.style.paddingRight = ''; r.scrollLeft = 0; });
 
-  // shuffle: the tile opens a deck of cards; swipes go to other recipes
+  // shuffle: the tile opens a recipe with the picture almost full screen; swipes go to other recipes
   const idOf = () => page.evaluate(() => (location.hash.match(/#\/r\/([\w-]+)/) || [])[1]);
-  const cardId = () => page.$eval('.deck-card', (c) => c.dataset.id);
+  const cardId = () => page.$eval('.detail.shuffling', (c) => c.dataset.id);
   const swipe = async (x1, x2, y1, y2, steps = 12) => {
     const pt = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
     await pt('touchStart', x1, y1);
@@ -290,7 +290,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   const total = await poolSize();
   ok(total === all.filter((r) => r.id !== sweet.id && (!r.tags.some((t) => ['Snack', 'Dessert', 'Baking', 'Sauce'].includes(t)) || r.tags.some((t) => ['Main', 'Breakfast', 'Lunch'].includes(t)))).length, `meals only ${total} of ${all.length}`);
   await page.click('[data-pl="shuffle"]');
-  await page.waitForSelector('.deck-card');
+  await page.waitForSelector('.detail.shuffling .rating');
   const shownIds = new Set();
   for (let i = 0; i <= total; i++) { shownIds.add(await cardId()); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(450); }
   ok(!shownIds.has(sweet.id) && shownIds.size === total, `shuffle shows every meal once and no dessert ${shownIds.size}/${total}`);
@@ -299,14 +299,13 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await page.waitForSelector('.pl-row');
   await reload();
   await page.click('[data-pl="shuffle"]');
-  await page.waitForSelector('.deck-card');
+  await page.waitForSelector('.detail.shuffling .rating');
   await page.waitForTimeout(900);
   const fit = await page.evaluate(() => {
     const y = (s) => document.querySelector(s).getBoundingClientRect();
-    return { title: !!document.querySelector('.deck-info .title').textContent, stars: document.querySelectorAll('.deck-info .star').length,
-      art: Math.round(y('.deck-art').height), bottom: Math.round(y('.deck-delete').bottom), h: innerHeight };
+    return { hero: Math.round(y('.hero').height), stars: Math.round(y('.rating').bottom), time: document.querySelector('.rating-time')?.textContent, h: innerHeight };
   });
-  ok(fit.title && fit.stars === 5 && fit.art > 300 && fit.bottom <= fit.h, `card fills one screen ${JSON.stringify(fit)}`);
+  ok(fit.hero > fit.h * 0.8 && fit.stars <= fit.h && !!fit.time, `picture almost full screen, title and stars visible ${JSON.stringify(fit)}`);
   const seen = [await cardId()];
   await shot('13-shuffle-start');
   if (total > 1) {
@@ -330,21 +329,20 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
     await swipe(200, 200, 600, 300);
     await page.waitForTimeout(500);
     ok((await cardId()) === before, 'vertical drag keeps the recipe');
-    // a tap on the text opens the recipe, Back returns to the same card
-    await page.click('.deck-info .title');
-    await page.waitForSelector('.detail');
-    await page.waitForTimeout(700);
-    ok((await idOf()) === before, 'tap on the text opens the recipe');
-    await swipe(340, 60, 500, 505);
-    await page.waitForTimeout(700);
-    ok((await idOf()) === before, 'no swipe on the recipe page');
-    await page.evaluate(() => history.back());
-    await page.waitForSelector('.deck-card');
-    await page.waitForTimeout(600);
-    ok((await cardId()) === before, 'Back returns to the same card');
+    // scrolling down reads the recipe, still in the session
+    await swipe(200, 200, 600, 150);
+    await page.waitForTimeout(900);
+    ok((await page.evaluate(() => scrollY)) > 200 && (await cardId()) === before, 'scroll down reads the same recipe');
+    await shot('14a-shuffle-read');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(900);
+    ok((await page.evaluate(() => scrollY)) === 0 && (await cardId()) !== before, 'the next recipe starts at the top');
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForTimeout(900);
+    ok((await cardId()) === before, 'and back again');
     // delete, then undo
     const has = async (id) => !!(await call('/' + id, 'GET'));
-    await page.click('.deck-delete');
+    await page.click('[data-act="bin"]');
     await page.waitForTimeout(700);
     ok((await cardId()) !== before, 'delete moves on to the next card');
     await shot('14b-shuffle-deleted');
@@ -352,35 +350,35 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
     await page.waitForTimeout(700);
     ok((await cardId()) === before && (await has(before)), 'undo brings the recipe back');
   }
-  // a tap on the photo plays the video in the card
-  for (let i = 0; i < 12 && !(await page.$('.deck-art video')); i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(700); }
-  if (await page.$('.deck-art video')) {
-    await page.click('.deck-art', { position: { x: 100, y: 200 } });
+  // a tap on the picture plays the video, as on any recipe
+  for (let i = 0; i < 12 && !(await page.$('#vid')); i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(700); }
+  if (await page.$('#vid')) {
+    await page.click('#hero', { position: { x: 196, y: 250 } });
     await page.waitForTimeout(900);
-    ok(await page.$eval('.deck-art video', (v) => !v.paused && v.currentTime > 0), 'tap on the photo plays the video');
+    ok(await page.$eval('#vid', (v) => !v.paused && v.currentTime > 0), 'tap on the picture plays the video');
     await shot('14c-shuffle-playing');
-    await page.click('.deck-art', { position: { x: 100, y: 200 } });
-    ok(await page.$eval('.deck-art video', (v) => v.paused), 'tap again pauses');
-  } else ok(false, 'found a card with a video');
+    await page.click('#hero', { position: { x: 196, y: 250 } });
+    ok(await page.$eval('#vid', (v) => v.paused), 'tap again pauses');
+  } else ok(false, 'found a recipe with a video');
   await page.evaluate(() => history.back());
   await page.waitForSelector('.pl-row');
 
-  // a delete is final when the deck is left (on a throwaway recipe)
+  // a delete is final once the Undo bar has gone (on a throwaway recipe)
   const known = new Set((await call('', 'GET')).recipes.map((r) => r.id));
   await call('', 'POST', { text: 'Throwaway egg\n\nIngredients:\n1 egg\n\nSteps:\n1. Boil the egg for eight minutes.' });
   let gone;
   for (let i = 0; i < 60 && !gone; i++) { await page.waitForTimeout(500); gone = (await call('', 'GET')).recipes.find((r) => !known.has(r.id) && r.status === 'ready')?.id; }
   await reload();
   await page.click('[data-pl="shuffle"]');
-  await page.waitForSelector('.deck-card');
+  await page.waitForSelector('.detail.shuffling .rating');
   for (let i = 0; i < 30 && (await cardId()) !== gone; i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(450); }
   ok((await cardId()) === gone, 'found the throwaway card');
-  await page.click('.deck-delete');
+  await page.click('[data-act="bin"]');
   await page.waitForTimeout(500);
   await page.evaluate(() => history.back());
   await page.waitForSelector('.pl-row');
-  await page.waitForTimeout(800);
-  ok(!(await call('/' + gone, 'GET')), 'leaving the deck deletes for good');
+  await page.waitForTimeout(6500);
+  ok(!(await call('/' + gone, 'GET')), 'the delete is final after the Undo time');
 
   // rating and your own photos
   await page.click('.grid .card >> nth=0');
@@ -407,9 +405,9 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
     await page.click(`[data-chip="${fchip}"]`);
     const allowed = await page.$$eval('.grid .card', (c) => c.map((x) => x.getAttribute('href').split('/').pop()));
     await page.click('[data-pl="shuffle"]');
-    await page.waitForSelector('.deck-card');
+    await page.waitForSelector('.detail.shuffling .rating');
     await page.waitForTimeout(700);
-    ok(allowed.includes(await page.$eval('.deck-card', (c) => c.dataset.id)), `shuffle stays inside the ${fchip} filter`);
+    ok(allowed.includes(await cardId()), `shuffle stays inside the ${fchip} filter`);
     await page.evaluate(() => history.back());
     await page.waitForSelector('.pl-row');
     await page.click('[data-chip=""]');
