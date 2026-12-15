@@ -250,6 +250,24 @@ svc = lambda tags: req("POST", "/api/services/recipes/set_tags", {"id": e["id"],
 ok(svc(["Asian", "Main", "Vegetarian"]) == 200 and req("GET", url)[1]["tags"] == ["Main", "Vegetarian", "Asian"], "set_tags saves in chip order")
 ok(svc(["Chicken", "Pork"]) != 200 and svc(["Nope"]) != 200 and req("GET", url)[1]["tags"] == ["Main", "Vegetarian", "Asian"], "set_tags refuses bad tags")
 
+# "This week": add, keep the date, remove, restart (expiry itself is in test_parser.py)
+from datetime import datetime, timedelta, timezone
+in_list = lambda: next(x for x in req("GET", "/api/recipes")[1]["recipes"] if x["id"] == e["id"])
+week = lambda on: req("PATCH", url, {"this_week": on})
+before = req("GET", url)[1]
+ok(before["week_until"] is None and in_list()["week_until"] is None, "not on This week")
+s, r, _ = week(True)
+left = datetime.fromisoformat(r["week_until"]) - datetime.now(timezone.utc)
+ok(s == 200 and timedelta(days=7, minutes=-1) < left <= timedelta(days=7), f"added for 7 days {s} {left}")
+ok(r["updated"] == before["updated"] and "week_added" not in r and in_list()["week_until"] == r["week_until"], "in the list, not counted as an edit")
+time.sleep(1.1)
+ok(week(True)[1]["week_until"] == r["week_until"], "adding again keeps the date")
+ok(week(False)[1]["week_until"] is None and in_list()["week_until"] is None, "removed")
+ok(week(True)[1]["week_until"] > r["week_until"], "adding again after removing restarts the count")
+ok(week("yes")[0] == 400 and req("PATCH", "/api/recipes/nope", {"this_week": True})[0] == 404, "bad This week requests refused")
+s, r, _ = req("PATCH", url, {"this_week": False, "favorite": True}); ok(s == 200 and r["week_until"] is None and r["favorite"], "together with another change")
+ok(req("GET", url)[1]["title"] == before["title"], "the recipe itself is untouched")
+
 # app shell
 s, html, _ = req("GET", "/recipes/", auth=False, raw=True); ok(s == 200 and b"app.js?v=" in html and b"__VERSION__" not in html, "index served")
 s, js, h = req("GET", "/recipes/sw.js", auth=False, raw=True); ok(s == 200 and h.get("Service-Worker-Allowed") == "/recipes/", "sw headers")

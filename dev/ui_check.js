@@ -243,7 +243,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await page.click('[data-dev="close"]');
   ok(!(await page.$('.dev-panel')), 'developer view closes');
 
-  // playlists row: three tiles between the chips and the grid, scrolls sideways, placeholders inactive
+  // playlists row: two tiles between the chips and the grid, scrolls sideways
   await page.evaluate(() => { location.hash = '#/'; });
   await page.waitForSelector('.pl-row');
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -255,12 +255,10 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
       snap: getComputedStyle(row).scrollSnapType,
       titles: [...row.querySelectorAll('.card-title')].map((e) => e.textContent), dis: row.querySelectorAll('[aria-disabled="true"]').length };
   });
-  ok(pl.n === 2 && pl.titles.join() === 'Shuffle,Playlist 3' && pl.dis === 1, `two playlist tiles ${pl.titles}`);
+  ok(pl.n === 2 && pl.titles.join() === 'Shuffle,This week' && pl.dis === 0, `two playlist tiles ${pl.titles}`);
   ok(pl.ord, 'row sits between chips and grid');
   ok(pl.snap.startsWith('x'), `row snaps horizontally (${pl.snap})`);
   await shot('12-playlists');
-  await page.click('.pl-card.disabled');
-  ok(!page.url().includes('#/r/'), 'placeholder tile does nothing');
   const x0 = await page.$eval('.pl-row', (r) => { r.style.paddingRight = '300px'; r.scrollLeft = 120; return r.scrollLeft; });
   ok(x0 > 0, `row scrolls horizontally (${x0})`);
   await page.$eval('.pl-row', (r) => { r.style.paddingRight = ''; r.scrollLeft = 0; });
@@ -693,6 +691,88 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   rec = await stored();
   ok(rec.restore === 'mine' && rec.steps.length === stepCount && rec.my_notes === 'Less salt next time', `original restored ${rec.restore}`);
   await page.evaluate(() => { location.hash = '#/'; });
+  await page.waitForSelector('.pl-row');
+
+  // "This week": add from the recipe page and from Shuffle, the grid with days left, remove, expiry
+  const api_ = (path, method, body) => page.evaluate(async ([path, method, body]) => {
+    const t = JSON.parse(localStorage.getItem('recipes.auth')).access;
+    const res = await fetch('/api/recipes' + path, { method, headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    return res.ok ? res.json() : null;
+  }, [path, method, body]);
+  for (const x of (await api_('', 'GET')).recipes) if (x.week_until) await api_('/' + x.id, 'PATCH', { this_week: false });
+  await page.reload();
+  await page.waitForSelector('.pl-row');
+  const weekSub = () => page.$eval('[data-pl="week"] .card-sub', (e) => e.textContent);
+  const pressed = () => page.$eval('[data-act="week"]', (e) => e.getAttribute('aria-pressed'));
+  ok((await weekSub()) === 'Nothing yet', 'This week starts empty');
+  await page.click('[data-pl="week"]');
+  await page.waitForSelector('.week .empty');
+  await page.waitForTimeout(500);
+  await shot('32-week-empty');
+  await page.click('[data-act="back"]');
+  await page.waitForSelector('.pl-row');
+
+  await page.click('.grid .card >> nth=0');
+  await page.waitForSelector('.detail [data-act="week"]');
+  const first = await page.evaluate(() => location.hash.split('/').pop());
+  await page.click('[data-act="week"]');
+  await page.waitForSelector('[data-act="week"][aria-pressed="true"]');
+  await page.waitForTimeout(500);
+  ok(!!(await api_('/' + first, 'GET')).week_until, 'added from the recipe page, saved on the server');
+  await shot('33-week-added');
+  await page.click('[data-act="week"]');
+  await page.waitForSelector('[data-act="week"][aria-pressed="false"]');
+  ok((await api_('/' + first, 'GET')).week_until === null, 'tapping again removes it');
+  await page.click('[data-act="week"]');
+  await page.waitForSelector('[data-act="week"][aria-pressed="true"]');
+  await page.evaluate(() => window.scrollTo(0, 900));
+  await page.waitForTimeout(500);
+  await shot('33b-week-recipe-scrolled');
+  await page.click('[data-act="back"]');
+  await page.waitForSelector('.pl-row');
+  ok((await weekSub()) === '1 recipe', 'the tile counts it');
+
+  await page.click('[data-pl="shuffle"]');
+  await page.waitForSelector('.detail.shuffling [data-act="week"]');
+  for (let i = 0; i < 5 && (await pressed()) === 'true'; i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(500); }
+  const second = await page.$eval('.detail.shuffling', (c) => c.dataset.id);
+  await page.click('[data-act="week"]');
+  await page.waitForSelector('[data-act="week"][aria-pressed="true"]');
+  await page.waitForTimeout(2800);
+  ok(!!(await api_('/' + second, 'GET')).week_until && second !== first, 'added from Shuffle');
+  await shot('34-week-shuffle');
+  await page.click('[data-act="back"]');
+  await page.waitForSelector('.pl-row');
+  ok((await weekSub()) === '2 recipes', `the tile counts both ${await weekSub()}`);
+  await shot('35-week-tile');
+
+  await page.click('[data-pl="week"]');
+  await page.waitForSelector('.week .card');
+  await page.waitForTimeout(700);
+  const subs = () => page.$$eval('.week .card-sub', (e) => e.map((x) => x.textContent));
+  ok((await subs()).join() === '7 days left,7 days left', `days left on the cards ${await subs()}`);
+  await shot('36-week-grid');
+  await page.click(`.week .card[href="#/r/${first}"]`);
+  await page.waitForSelector('.detail [data-act="week"][aria-pressed="true"]');
+  await page.click('[data-act="week"]');
+  await page.waitForSelector('[data-act="week"][aria-pressed="false"]');
+  await page.click('[data-act="back"]');
+  await page.waitForSelector('.week .card');
+  await page.waitForTimeout(500);
+  ok((await subs()).length === 1, 'back on This week, the removed one is gone');
+  // the phone's clock runs ahead: five and a half days later, then past the week
+  const later = (days) => page.evaluate((ms) => { window.__now ||= Date.now.bind(Date); Date.now = () => window.__now() + ms; location.hash = '#/'; }, days * 864e5);
+  const openWeek = async () => { await page.waitForSelector('.pl-row'); await page.click('[data-pl="week"]'); await page.waitForSelector('.week'); await page.waitForTimeout(500); };
+  await later(5.5);
+  await openWeek();
+  ok((await subs()).join() === '2 days left', `counting down ${await subs()}`);
+  await later(8);
+  await page.waitForSelector('.pl-row');
+  ok((await weekSub()) === 'Nothing yet', 'dropped off the tile after 7 days');
+  await openWeek();
+  ok(!(await page.$('.week .card')), 'and off the page');
+  ok(!!(await api_('/' + second, 'GET')), 'the recipe itself is still there');
+  await page.evaluate(() => { Date.now = window.__now; location.hash = '#/'; });
   await page.waitForSelector('.pl-row');
 
   // wide screen: developer sidebar next to the recipe

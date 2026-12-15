@@ -2,6 +2,7 @@
 
 Covers dev/golden/*.json: ingredient parsing and metric conversion, step text and timers,
 the preprocessing of captions / transcripts / web text, and the JSON-LD shortcut.
+Also small checks of the other pure modules (edit.py, pdf.py, week.py).
 
     .venv/bin/python test_parser.py            # check
     .venv/bin/python test_parser.py --update   # rewrite "expected" after a deliberate change, then READ the diff
@@ -10,6 +11,7 @@ New fixtures: dev/make_golden.py turns a debug.json into a sanitized golden file
 """
 
 import importlib.util, json, pathlib, re, sys, types, zlib
+from datetime import UTC, datetime, timedelta
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "custom_components" / "recipes"
 GOLDEN = pathlib.Path(__file__).resolve().parent / "golden"
@@ -190,6 +192,28 @@ def read_cases():
     yield "the prompt asks for them", [w in prompt for w in ('"tip"', '"alt"', '"label"', "{{")], [True, True, True, False]
 
 
+def week_cases():
+    """The "This week" list (week.py): add, remove, expiry."""
+    week = pure_package("week")
+    start = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    day = timedelta(days=1)
+    r = {}
+    yield "not on the list", week.week_until(r, start), None
+    week.set_week(r, True, start)
+    yield "added: 7 days", week.week_until(r, start), "2026-01-08T12:00:00+00:00"
+    yield "still on it just before", week.week_until(r, start + 7 * day - timedelta(seconds=1)) is not None, True
+    yield "drops off after 7 days", week.week_until(r, start + 7 * day), None
+    week.set_week(r, True, start + 3 * day)
+    yield "adding again keeps the date", week.week_until(r, start + 3 * day), "2026-01-08T12:00:00+00:00"
+    week.set_week(r, False, start + 3 * day)
+    yield "removed", (week.week_until(r, start + 3 * day), dict(r)), (None, {})
+    week.set_week(r, True, start + 3 * day)
+    yield "removing and adding restarts", week.week_until(r, start + 3 * day), "2026-01-11T12:00:00+00:00"
+    week.set_week(r, True, start + 20 * day)
+    yield "adding after it dropped off restarts", week.week_until(r, start + 20 * day), "2026-01-28T12:00:00+00:00"
+    yield "a damaged date is ignored", week.week_until({"week_added": "soon"}, start), None
+
+
 def main():
     update = "--update" in sys.argv
     failed = total = 0
@@ -210,7 +234,7 @@ def main():
         if update:
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     amount_cases()
-    for label, got, want in [*edit_cases(), *read_cases()]:
+    for label, got, want in [*edit_cases(), *read_cases(), *week_cases()]:
         total += 1
         if got != want:
             failed += 1

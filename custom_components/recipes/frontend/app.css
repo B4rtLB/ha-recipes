@@ -94,7 +94,7 @@ img { display: block; }
 
 /* ------------------------------------------------------------- Library */
 
-.library { padding: calc(var(--safe-top) + 8px) 0 calc(var(--safe-bottom) + 120px); }
+.library, .week { padding: calc(var(--safe-top) + 8px) 0 calc(var(--safe-bottom) + 120px); }
 .lib-top-space { height: 52px; }
 .lib-top {
   position: fixed; top: calc(var(--safe-top) + 14px); left: 0; right: 0; z-index: 30;
@@ -182,18 +182,20 @@ img { display: block; }
 .pl-row::-webkit-scrollbar { display: none; }
 .pl-card { flex: none; width: 150px; scroll-snap-align: start; text-align: left; color: inherit; padding: 0; }
 @media (min-width: 700px) { .pl-card { width: 180px; } }
-.pl-card:active:not(.disabled) .art { transform: scale(0.97); }
+.pl-card:active .art { transform: scale(0.97); }
 .pl-art { display: grid; place-items: center; }
 .pl-art svg { width: 46px; height: 46px; color: #fff; filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.25)); }
 .pl-shuffle {
   background: radial-gradient(120% 90% at 0% 0%, hsl(8 85% 60%), transparent 62%),
     radial-gradient(120% 120% at 100% 100%, hsl(330 70% 42%), transparent 66%), hsl(350 55% 24%);
 }
-.pl-card.disabled { opacity: 0.5; cursor: default; }
-.pl-card.disabled .pl-art { background: var(--bg-elev); }
-.pl-soon-a { background: linear-gradient(145deg, hsl(215 18% 24%), hsl(215 18% 15%)); }
-.pl-soon-b { background: linear-gradient(145deg, hsl(160 14% 22%), hsl(160 14% 14%)); }
-.pl-card.disabled .pl-art svg { width: 28px; height: 28px; opacity: 0.45; filter: none; }
+.pl-week {
+  background: radial-gradient(120% 90% at 0% 0%, hsl(172 62% 42%), transparent 62%),
+    radial-gradient(120% 120% at 100% 100%, hsl(212 72% 40%), transparent 66%), hsl(195 55% 21%);
+}
+/* "This week": back top left, the small title stays in the middle */
+.week .lib-top { justify-content: flex-start; }
+.week .grid { margin-top: 18px; }
 
 /* shuffle session: the recipe page, starting with the picture almost full screen
    (title and stars below it). Horizontal swipes belong to us, vertical ones to the browser. */
@@ -201,9 +203,10 @@ img { display: block; }
 .detail.shuffling .hero:not(.tall) { height: calc(100dvh - var(--safe-bottom) - 80px); min-height: 320px; }
 .detail.shuffling .hero.playing .fade, .hero.tall.playing .fade { opacity: 1; } /* no edge under the video */
 .detail.shuffling .hero-add { bottom: 50%; }
-/* three buttons on the right: the small title sits between them and Back */
-.detail.shuffling .nav-bar { justify-content: flex-start; padding-left: 70px; }
-.detail.shuffling .nav-bar .t { max-width: calc(100% - 174px); }
+/* several buttons on the right: the small title sits between them and Back */
+.detail .nav-bar { justify-content: flex-start; padding-left: 70px; }
+.detail .nav-bar .t { max-width: calc(100% - 172px); }
+.detail.shuffling .nav-bar .t { max-width: calc(100% - 226px); }
 .rating-time { align-self: center; margin-left: 12px; font-size: 15px; font-weight: 600; color: var(--label-2); }
 
 /* delete with undo, shown over the page */
@@ -608,7 +611,9 @@ select.field {
   padding: 13px 20px; border-radius: 24px; font-size: 15px; font-weight: 600; max-width: calc(100% - 40px);
   text-align: center;
 }
+#toast.low { top: calc(var(--safe-top) + 58px); transform: translate(-50%, calc(-100% - var(--safe-top) - 72px)); width: max-content; }
 #toast.show { transform: translate(-50%, 0); }
+#toast.low.show { transform: translate(-50%, 0); }
 
 /* ------------------------------------------------------------- Auth / splash */
 

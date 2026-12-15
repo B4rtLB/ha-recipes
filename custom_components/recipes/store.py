@@ -15,6 +15,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import slugify
 
 from .const import STORAGE_KEY, STORAGE_VERSION
+from .week import set_week
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -143,6 +144,17 @@ class RecipeStore:
         recipe = self.recipes[recipe_id]
         recipe.update(changes)
         recipe["updated"] = utcnow_iso()
+        self._schedule_save()
+        return recipe
+
+    @callback
+    def async_set_week(self, recipe_id: str, on: bool) -> dict[str, Any]:
+        """Put a recipe on the "This week" list or take it off.
+
+        Not an edit: "updated" stays, so an open editor can still save.
+        """
+        recipe = self.recipes[recipe_id]
+        set_week(recipe, on)
         self._schedule_save()
         return recipe
 

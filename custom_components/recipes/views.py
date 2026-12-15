@@ -42,6 +42,7 @@ from .const import (
 from . import edit, pdf, video
 from .pipeline import new_recipe_from_payload, save_upload
 from .store import utcnow_iso
+from .week import week_until
 
 if TYPE_CHECKING:
     from . import RecipesData
@@ -78,7 +79,7 @@ def serialize(hass: HomeAssistant, recipe: dict[str, Any], *, full: bool) -> dic
     image = media.get("image") or media.get("poster")
     out: dict[str, Any]
     if full:
-        out = {k: v for k, v in recipe.items() if k not in ("input_text", "upload", "page_text", "page_image", "page_jsonld", "versions")}
+        out = {k: v for k, v in recipe.items() if k not in ("input_text", "upload", "page_text", "page_image", "page_jsonld", "versions", "week_added")}
         out["restore"] = edit.restorable(recipe)
         if recipe.get("status") == "error" and recipe.get("input_text"):
             out["original_text"] = recipe["input_text"][:5000]
@@ -86,6 +87,7 @@ def serialize(hass: HomeAssistant, recipe: dict[str, Any], *, full: bool) -> dic
         out = {k: recipe.get(k) for k in SUMMARY_KEYS}
         out["platform"] = (recipe.get("source") or {}).get("platform")
         out["has_video"] = bool(media.get("video"))
+    out["week_until"] = week_until(recipe)
     out["image_url"] = _media_url(hass, rid, image)
     if full:
         out["poster_url"] = _media_url(hass, rid, media.get("poster") or media.get("image"))
@@ -281,6 +283,8 @@ class RecipeView(HomeAssistantView):
     async def patch(self, request: web.Request, recipe_id: str) -> web.Response:
         """Edit a recipe: simple fields, or its title, servings, ingredients, steps and tips.
 
+        ``this_week`` (bool) puts it on the "This week" list or takes it off.
+
         ``base_updated`` (the "updated" the editor started from) guards against
         overwriting a change made in the meantime.
         """
@@ -296,6 +300,12 @@ class RecipeView(HomeAssistantView):
             rating = changes["rating"]
             if rating is not None and not (isinstance(rating, int) and not isinstance(rating, bool) and 1 <= rating <= 5):
                 return self.json_message("rating must be 1 to 5, or null", HTTPStatus.BAD_REQUEST)
+        this_week = body.get("this_week")
+        if "this_week" in body:
+            if not isinstance(this_week, bool):
+                return self.json_message("this_week must be true or false", HTTPStatus.BAD_REQUEST)
+            if len(body) == 1:
+                return self.json(serialize(hass, store.async_set_week(recipe_id, this_week), full=True))
         try:
             content = edit.clean_changes(body)
         except ValueError as err:
@@ -307,6 +317,8 @@ class RecipeView(HomeAssistantView):
             if body.get("base_updated") and body["base_updated"] != recipe.get("updated"):
                 return self.json_message("The recipe was changed in the meantime. Open it again.", HTTPStatus.CONFLICT)
         changes.update(edit.mark_edit(recipe, content, utcnow_iso()))
+        if "this_week" in body:
+            store.async_set_week(recipe_id, this_week)
         recipe = store.async_update(recipe_id, changes)
         if "title" in changes:
             await store.async_rename_media(recipe_id)
