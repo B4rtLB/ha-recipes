@@ -299,6 +299,31 @@ ok(r["check"] == ["No amount for tofu", "No number of servings"] and in_list()["
 s, f_, _ = req("PATCH", url, {"check_ok": True}); ok(s == 200 and f_["check"] == [] and f_["updated"] == r["updated"] and "check_ok" not in f_ and in_list()["check"] == [], f"dismissed {s}")
 ok(req("PATCH", url, {"check_ok": "yes"})[0] == 400, "bad check_ok refused")
 
+# your own collections: create, rename, members, delete keeps the recipes
+coll = "/api/recipes/collections"
+for c in req("GET", coll)[1]["collections"]:
+    req("DELETE", f"{coll}/{c['id']}")
+before = req("GET", url)[1]
+s, r, _ = req("POST", coll, {"name": " Guests "}); ok(s == 201 and r["collections"] == [{"id": r["id"], "name": "Guests"}], f"created {s} {r}")
+guests = r["id"]
+prep = req("POST", coll, {"name": "Meal prep"})[1]["id"]
+ok([req("POST", coll, {"name": n})[0] for n in ("", "guests")] + [req("POST", coll, {})[0]] == [400] * 3, "bad names refused")
+member = lambda cid, on: req("PATCH", url, {"collection": cid, "member": on})
+s, r, _ = member(guests, True); ok(s == 200 and r["collections"] == [guests] and r["updated"] == before["updated"], f"added, not an edit {s}")
+member(prep, True)
+listed = req("GET", "/api/recipes")[1]
+ok(in_list()["collections"] == [guests, prep] and [c["name"] for c in listed["collections"]] == ["Guests", "Meal prep"], "in several, and in the list")
+ok(req("GET", url)[1]["all_collections"] == listed["collections"], "a recipe carries the names")
+ok(member(prep, False)[1]["collections"] == [guests], "taken out")
+ok(member("c-none", True)[0] == 404 and req("PATCH", url, {"collection": guests})[0] == 400 and member(guests, "yes")[0] == 400, "bad member requests refused")
+s, r, _ = req("PATCH", f"{coll}/{guests}", {"name": "Friends"}); ok(s == 200 and r["collections"][0] == {"id": guests, "name": "Friends"}, f"renamed {s}")
+ok(req("PATCH", f"{coll}/{guests}", {"name": "Meal prep"})[0] == 400 and req("PATCH", f"{coll}/c-none", {"name": "x"})[0] == 404, "bad renames refused")
+n = len(req("GET", "/api/recipes")[1]["recipes"])
+s, r, _ = req("DELETE", f"{coll}/{guests}"); ok(s == 200 and [c["id"] for c in r["collections"]] == [prep], f"deleted {s}")
+ok(len(req("GET", "/api/recipes")[1]["recipes"]) == n and req("GET", url)[1]["collections"] == [], "the recipe stays, out of the collection")
+ok(req("DELETE", f"{coll}/{guests}")[0] == 404, "delete twice")
+req("DELETE", f"{coll}/{prep}")
+
 # app shell
 s, html, _ = req("GET", "/recipes/", auth=False, raw=True); ok(s == 200 and b"app.js?v=" in html and b"__VERSION__" not in html, "index served")
 s, js, h = req("GET", "/recipes/sw.js", auth=False, raw=True); ok(s == 200 and h.get("Service-Worker-Allowed") == "/recipes/", "sw headers")

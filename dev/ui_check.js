@@ -934,6 +934,81 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await page.goto('/recipes/');
   await page.waitForSelector('.grid .card');
 
+  { // your own collections: made and filled from the recipe page, a tile each, rename, delete
+  for (const c of (await api_('/collections', 'GET')).collections) await api_('/collections/' + c.id, 'DELETE');
+  await page.goto('/recipes/');
+  await page.waitForSelector('.grid .card');
+  await page.click('.grid .card >> nth=0');
+  await page.waitForSelector('.detail [data-act="collect"]');
+  const rid = await page.evaluate(() => location.hash.split('/').pop());
+  const chip = () => page.$eval('[data-act="collect"]', (e) => e.textContent);
+  const rows = () => page.$$eval('#colls [data-c]', (b) => b.map((x) => `${x.textContent}:${x.getAttribute('aria-pressed')}`).join());
+  const rowsAre = (want) => page.waitForFunction((w) => [...document.querySelectorAll('#colls [data-c]')].map((x) => `${x.textContent}:${x.getAttribute('aria-pressed')}`).join() === w, want).catch(() => {});
+  ok((await chip()) === 'Add to collection', 'in no collection yet');
+  await page.waitForTimeout(600);
+  await shot('43-collection-button');
+  await page.click('[data-act="collect"]');
+  await page.waitForSelector('#coll-new');
+  await page.fill('#coll-new', 'Guests');
+  await page.click('#coll-add');
+  await rowsAre('Guests:true');
+  await page.fill('#coll-new', 'Meal prep');
+  await page.press('#coll-new', 'Enter');
+  await rowsAre('Guests:true,Meal prep:true');
+  ok((await rows()) === 'Guests:true,Meal prep:true' && (await chip()) === 'Guests · Meal prep', `made and added from the recipe: ${await chip()}`);
+  await page.click('#colls [data-c] >> nth=1');
+  await rowsAre('Guests:true,Meal prep:false');
+  ok((await chip()) === 'Guests' && (await api_('/' + rid, 'GET')).collections.length === 1, 'taken out again, saved on the server');
+  await page.waitForTimeout(600);
+  await shot('44-collection-sheet');
+  await page.mouse.click(10, 40); // the backdrop
+  await page.waitForTimeout(500);
+  await shot('45-collection-recipe');
+  await page.click('[data-act="back"]');
+  await page.waitForSelector('.pl-row');
+  const titles = () => page.$$eval('.pl-row .card-title', (e) => e.map((x) => x.textContent).join());
+  ok((await titles()) === 'Shuffle,This week,Not tried yet,Been a while,Guests,Meal prep', `a tile per collection ${await titles()}`);
+  await page.$eval('.pl-row', (r) => { r.scrollIntoView({ block: 'center' }); r.scrollLeft = r.scrollWidth; });
+  await page.waitForTimeout(500);
+  await shot('46-collection-tiles');
+  const gid = (await api_('/collections', 'GET')).collections[0].id;
+  await page.click(`.pl-card[data-pl="${gid}"]`);
+  await page.waitForSelector('.playlist .card');
+  ok((await page.$$('.playlist .card')).length === 1 && !!(await page.$(`.playlist .card[href="#/r/${rid}"]`)), 'its page shows the recipe');
+  await page.waitForTimeout(500);
+  await shot('47-collection-page');
+  await page.reload();
+  await page.waitForSelector('.playlist .card');
+  ok((await page.$eval('.playlist .large-title', (e) => e.textContent)) === 'Guests', 'the page survives a reload');
+  await page.click('[data-act="coll-more"]');
+  await page.waitForTimeout(600);
+  await shot('48-collection-menu');
+  await page.click('[data-m="rename"]');
+  await page.fill('#coll-name', 'Friends over');
+  await page.click('#coll-save');
+  await page.waitForFunction(() => document.querySelector('.playlist .large-title').textContent === 'Friends over');
+  ok((await api_('/collections', 'GET')).collections[0].name === 'Friends over', 'renamed');
+  await page.waitForTimeout(500);
+  await page.click('[data-act="coll-more"]');
+  await page.waitForTimeout(600);
+  await page.click('[data-m="delete"]'); // the confirm is accepted
+  await page.waitForSelector('.library .pl-row');
+  ok((await titles()) === 'Shuffle,This week,Not tried yet,Been a while,Meal prep', `deleted ${await titles()}`);
+  ok((await api_('/' + rid, 'GET')).collections.length === 0, 'and the recipe stays');
+  ok((await page.$eval('.pl-card[data-pl^="c-"] .card-sub', (e) => e.textContent)) === 'Empty', 'an empty collection says so');
+  await page.click('.pl-card[data-pl^="c-"]');
+  await page.waitForSelector('.playlist .empty');
+  await page.waitForTimeout(500);
+  await shot('49-collection-empty');
+  await page.goto('/recipes/#/pl/' + gid);
+  await page.reload();
+  await page.waitForSelector('.library .pl-row');
+  ok(true, 'a deleted collection opens the library');
+  for (const c of (await api_('/collections', 'GET')).collections) await api_('/collections/' + c.id, 'DELETE');
+  await page.goto('/recipes/');
+  await page.waitForSelector('.grid .card');
+  }
+
   // wide screen: developer sidebar next to the recipe
   const wide = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: 'dark', baseURL: BASE });
   await wide.addInitScript((r) => localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })), refresh);

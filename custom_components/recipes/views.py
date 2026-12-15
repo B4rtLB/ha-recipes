@@ -83,6 +83,7 @@ def serialize(hass: HomeAssistant, recipe: dict[str, Any], *, full: bool) -> dic
         out = {k: v for k, v in recipe.items() if k not in ("input_text", "upload", "page_text", "page_image", "page_jsonld", "versions", "week_added", "check_ok", "cooked", "last_cooked")}
         out["restore"] = edit.restorable(recipe)
         out["staple_names"] = pantry.staple_names(recipe, _data(hass).store.staples)
+        out["all_collections"] = _data(hass).store.collections  # their names, on a page opened directly
         if recipe.get("status") == "error" and recipe.get("input_text"):
             out["original_text"] = recipe["input_text"][:5000]
     else:
@@ -94,6 +95,7 @@ def serialize(hass: HomeAssistant, recipe: dict[str, Any], *, full: bool) -> dic
         ]  # for the search
     out["week_until"] = week_until(recipe)
     out.update(cooked.summary(recipe))
+    out["collections"] = list(recipe.get("collections") or [])
     out["check"] = check.open_problems(recipe, _data(hass).store.staples)
     out["image_url"] = _media_url(hass, rid, image)
     if full:
@@ -264,7 +266,11 @@ class RecipesListView(HomeAssistantView):
         """List recipes, newest first."""
         hass: HomeAssistant = request.app["hass"]
         recipes = sorted(_data(hass).store.recipes.values(), key=lambda r: r.get("created") or "", reverse=True)
-        return self.json({"recipes": [serialize(hass, r, full=False) for r in recipes], "version": VERSION})
+        return self.json({
+            "recipes": [serialize(hass, r, full=False) for r in recipes],
+            "collections": _data(hass).store.collections,
+            "version": VERSION,
+        })
 
     async def post(self, request: web.Request) -> web.Response:
         """Add a recipe from the app (url/text/file)."""
@@ -293,6 +299,7 @@ class RecipeView(HomeAssistantView):
         ``this_week`` (bool) puts it on the "This week" list or takes it off.
         ``check_ok`` (true) dismisses the "Check this" flag.
         ``cooked`` (bool, with an optional ``date``) adds or removes a day in the cooked log.
+        ``collection`` (an id) with ``member`` (bool) puts it in a collection or takes it out.
 
         ``base_updated`` (the "updated" the editor started from) guards against
         overwriting a change made in the meantime.
@@ -313,6 +320,14 @@ class RecipeView(HomeAssistantView):
             if body != {"check_ok": True}:
                 return self.json_message("check_ok must be true, on its own", HTTPStatus.BAD_REQUEST)
             return self.json(serialize(hass, store.async_dismiss_check(recipe_id), full=True))
+        if "collection" in body:
+            if set(body) != {"collection", "member"} or not isinstance(body["collection"], str) or not isinstance(body["member"], bool):
+                return self.json_message("Send collection and member", HTTPStatus.BAD_REQUEST)
+            try:
+                recipe = store.async_set_member(recipe_id, body["collection"], body["member"])
+            except KeyError:
+                return self.json_message("That collection was deleted", HTTPStatus.NOT_FOUND)
+            return self.json(serialize(hass, recipe, full=True))
         if "cooked" in body:
             if not isinstance(body["cooked"], bool) or set(body) - {"cooked", "date"}:
                 return self.json_message("cooked must be true or false, with at most a date", HTTPStatus.BAD_REQUEST)
@@ -395,6 +410,59 @@ class StaplesView(HomeAssistantView):
             return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
         store.async_set_staples(staples)
         return self.json({"staples": store.staples})
+
+
+class CollectionsView(HomeAssistantView):
+    """Your own collections: the list, and making a new one."""
+
+    url = URL_API + "/collections"
+    name = "api:recipes:collections"
+
+    async def get(self, request: web.Request) -> web.Response:
+        """Return the collections."""
+        hass: HomeAssistant = request.app["hass"]
+        return self.json({"collections": _data(hass).store.collections})
+
+    async def post(self, request: web.Request) -> web.Response:
+        """Body: {"name": "..."}."""
+        hass: HomeAssistant = request.app["hass"]
+        store = _data(hass).store
+        body = await request.json()
+        try:
+            item = store.async_create_collection(body.get("name") if isinstance(body, dict) else None)
+        except ValueError as err:
+            return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
+        return self.json({"id": item["id"], "collections": store.collections}, HTTPStatus.CREATED)
+
+
+class CollectionView(HomeAssistantView):
+    """Rename or delete one collection."""
+
+    url = URL_API + "/collections/{collection_id}"
+    name = "api:recipes:collection"
+
+    async def patch(self, request: web.Request, collection_id: str) -> web.Response:
+        """Body: {"name": "..."}."""
+        hass: HomeAssistant = request.app["hass"]
+        store = _data(hass).store
+        body = await request.json()
+        try:
+            store.async_rename_collection(collection_id, body.get("name") if isinstance(body, dict) else None)
+        except KeyError:
+            return self.json_message("Not found", HTTPStatus.NOT_FOUND)
+        except ValueError as err:
+            return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
+        return self.json({"collections": store.collections})
+
+    async def delete(self, request: web.Request, collection_id: str) -> web.Response:
+        """Delete the collection; its recipes stay."""
+        hass: HomeAssistant = request.app["hass"]
+        store = _data(hass).store
+        try:
+            store.async_delete_collection(collection_id)
+        except KeyError:
+            return self.json_message("Not found", HTTPStatus.NOT_FOUND)
+        return self.json({"collections": store.collections})
 
 
 class RecipeRestoreView(HomeAssistantView):
@@ -839,7 +907,7 @@ def register_views(hass: HomeAssistant) -> None:
     """Register all HTTP views."""
     for view in (
         AppIndexView, ServiceWorkerView, ManifestView, RecipesListView, SettingsView,
-        RecipeParseView, StaplesView, RecipeRestoreView,
+        RecipeParseView, StaplesView, CollectionsView, CollectionView, RecipeRestoreView,
         RecipeView, RecipeRetryView, RecipePhotosView, RecipePhotoView, RecipeShoppingView, RecipeMediaView, RecipePdfView,
         RecipeDebugView, RecipeDebugRerunView, RecipeDebugApplyView,
     ):

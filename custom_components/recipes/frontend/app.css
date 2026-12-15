@@ -206,6 +206,25 @@ img { display: block; }
   background: radial-gradient(120% 90% at 0% 0%, hsl(262 70% 62%), transparent 62%),
     radial-gradient(120% 120% at 100% 100%, hsl(232 62% 42%), transparent 66%), hsl(250 45% 23%);
 }
+.pl-own {
+  background: radial-gradient(120% 90% at 0% 0%, hsl(var(--h) 62% 52%), transparent 62%),
+    radial-gradient(120% 120% at 100% 100%, hsl(calc(var(--h) + 40) 58% 38%), transparent 66%), hsl(calc(var(--h) + 20) 45% 22%);
+}
+.playlist .lib-top .coll-more { margin-left: auto; }
+
+/* your own collections: the button under the title of a recipe, and its sheet */
+.collect-chip {
+  display: flex; align-items: center; gap: 8px; max-width: 100%; margin-top: 16px; height: 36px; padding: 0 16px 0 13px;
+  border-radius: 18px; font-size: 15px; font-weight: 600;
+}
+.collect-chip svg { width: 18px; height: 18px; flex: none; color: var(--accent); }
+.collect-chip span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.colls span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.menu.colls button > svg:last-child { color: var(--accent); visibility: hidden; }
+.menu.colls button[aria-pressed="true"] > svg:last-child { visibility: visible; }
+.new-coll { display: flex; gap: 10px; margin-top: 14px; }
+.new-coll .field { flex: 1; min-width: 0; }
+.new-coll .btn { flex: none; }
 /* a playlist page: back top left, the small title stays in the middle */
 .playlist .lib-top { justify-content: flex-start; }
 .playlist .grid { margin-top: 18px; }

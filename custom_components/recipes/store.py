@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.util import slugify
 
+from . import collection
 from .check import dismiss
 from .const import STORAGE_KEY, STORAGE_VERSION
 from .cooked import set_cooked
@@ -49,6 +50,7 @@ class RecipeStore:
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.recipes: dict[str, dict[str, Any]] = {}
         self._staples: list[str] | None = None  # None: the starting list
+        self.collections: list[dict[str, str]] = []
         self.root = media_root(hass)
         # Held by the pipeline while it writes into a media folder, so a folder
         # is never renamed under it.
@@ -59,6 +61,7 @@ class RecipeStore:
         data = await self._store.async_load()
         self.recipes = (data or {}).get("recipes", {})
         self._staples = (data or {}).get("staples")
+        self.collections = (data or {}).get("collections", [])
         # One-off cleanup: "Quick" means ready in 30 minutes or less.
         changed = False
         for recipe in self.recipes.values():
@@ -96,7 +99,7 @@ class RecipeStore:
     def _schedule_save(self) -> None:
         def data() -> dict[str, Any]:
             own = {} if self._staples is None else {"staples": self._staples}
-            return {"recipes": self.recipes, **own}
+            return {"recipes": self.recipes, "collections": self.collections, **own}
 
         self._store.async_delay_save(data, 1)
 
@@ -116,6 +119,34 @@ class RecipeStore:
         """"It's fine" on a flagged recipe. Not an edit: "updated" stays."""
         recipe = self.recipes[recipe_id]
         dismiss(recipe, self.staples)
+        self._schedule_save()
+        return recipe
+
+    @callback
+    def async_create_collection(self, name: Any) -> dict[str, str]:
+        """A new, empty collection."""
+        item = collection.create(self.collections, name)
+        self._schedule_save()
+        return item
+
+    @callback
+    def async_rename_collection(self, cid: str, name: Any) -> None:
+        """Rename a collection (KeyError when it is gone)."""
+        collection.rename(self.collections, cid, name)
+        self._schedule_save()
+
+    @callback
+    def async_delete_collection(self, cid: str) -> None:
+        """Delete a collection, never its recipes."""
+        collection.delete(self.collections, self.recipes.values(), cid)
+        self._schedule_save()
+
+    @callback
+    def async_set_member(self, recipe_id: str, cid: str, on: bool) -> dict[str, Any]:
+        """Put a recipe in a collection or take it out. Not an edit: "updated" stays."""
+        collection.find(self.collections, cid)
+        recipe = self.recipes[recipe_id]
+        collection.set_member(recipe, cid, on)
         self._schedule_save()
         return recipe
 

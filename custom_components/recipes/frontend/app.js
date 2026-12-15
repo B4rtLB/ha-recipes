@@ -59,6 +59,8 @@ const I = {
   weekOn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10h16M8.5 3.5v3.5M15.5 3.5v3.5M8.8 15l2.2 2.2 4.2-4.4"/></svg>',
   shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.5c5 0 6 10 11 10H21M3 17h3.5c1.8 0 3-1 4-2.2M13.5 9.2C14.5 8 15.7 7 17.5 7H21M18.5 4L21.5 7l-3 3M18.5 14l3 3-3 3"/></svg>',
   doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
+  folderAdd: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2zM12 11v5M9.5 13.5h5"/></svg>',
   paste: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="5" y="4.5" width="14" height="16.5" rx="2.5"/><path d="M9 4.5V3h6v1.5"/></svg>',
 };
 
@@ -211,6 +213,7 @@ const state = {
   ingsDone: new Set(), // crossed-off ingredients and steps, only while this recipe is open
   stepsDone: new Set(),
   libraryY: 0, // where the library was scrolled to when a recipe was opened
+  collections: null, // yours: [{id, name}], null until the list or a recipe is loaded
   listY: {}, // the same for each playlist page, by id
   loadedAt: 0,
   shuffle: null, // {pool, queue, hist, pos, busy, full}: set while a shuffle session runs
@@ -250,6 +253,7 @@ const ScrollLock = {
 async function loadList() {
   const data = await api("");
   state.recipes = data.recipes.filter((r) => !deleting.has(r.id) && pendingDelete?.item.id !== r.id);
+  state.collections = data.collections || [];
   state.loadedAt = Date.now();
   schedulePoll();
   return state.recipes;
@@ -275,7 +279,8 @@ function route() {
   const m = location.hash.match(/^#\/r\/([\w-]+)/);
   if (m) return { name: "detail", id: m[1] };
   const list = location.hash.match(/^#\/pl\/([\w-]+)$/);
-  return list && playlist(list[1]) ? { name: "playlist", id: list[1] } : { name: "library" };
+  // a collection is only known once the list is loaded (renderPlaylist checks it then)
+  return list && (playlist(list[1]) || (!state.recipes && list[1].startsWith("c-"))) ? { name: "playlist", id: list[1] } : { name: "library" };
 }
 
 async function render() {
@@ -300,7 +305,7 @@ async function render() {
 function resetTicks() { state.ingsDone.clear(); state.stepsDone.clear(); }
 
 // Signed media links differ on every load, so they don't count as a change.
-const listContent = () => JSON.stringify(state.recipes).replace(/authSig=[^"&]+/g, "");
+const listContent = () => JSON.stringify([state.recipes, state.collections]).replace(/authSig=[^"&]+/g, "");
 
 async function refreshLibrary() {
   const before = listContent(), old = Date.now() - state.loadedAt > 3600e3; // old links can expire
@@ -479,7 +484,8 @@ const madeText = (r) => r.times_cooked ? `Last made ${agoText(r.last_cooked)} ·
 
 // ------------------------------------------------------------------ playlist pages
 // Every tile after Shuffle is one of these: a grid of its recipes, without chips
-// or search. A new playlist only needs an entry here.
+// or search. A new playlist only needs an entry here; your own collections
+// (collection.py) follow them.
 //   recipes()  what is in it, in order        line(r)  the card's second line
 //   none       the tile's text when empty     empty    [heading, text] of an empty page
 const readyRecipes = () => (state.recipes || []).filter((r) => r.status === "ready");
@@ -504,6 +510,11 @@ const playlists = () => [
     line: () => "", // the "Made …" line says it
     empty: ["Nothing yet", "Dishes you made, but not in the last six weeks, show up here."],
   },
+  ...(state.collections || []).map((c) => ({
+    id: c.id, title: c.name, icon: I.folder, none: "Empty", own: true,
+    recipes: () => (state.recipes || []).filter((r) => r.collections?.includes(c.id)), // newest first
+    empty: ["Nothing in here yet", "Open a recipe and tap Add to collection."],
+  })),
 ];
 const playlist = (id) => playlists().find((p) => p.id === id);
 
@@ -512,7 +523,8 @@ async function renderPlaylist(fetch_ = true, enter = fetch_) {
   if (fetch_ || !state.recipes) {
     if (!state.recipes) app.innerHTML = `<div class="splash"><div><img src="/recipes/static/icons/icon-180.png" alt=""><p>Loading recipes…</p></div></div>`;
     try { await loadList(); } catch (err) { if (!state.recipes) { app.innerHTML = errorSplash(err); return; } }
-    if (route().id !== id || route().name !== "playlist") return;
+    if (location.hash !== "#/pl/" + id) return;
+    if (!playlist(id)) { history.replaceState(null, "", "#/"); return renderLibrary(false, true); } // deleted
   }
   const scroll = window.scrollY;
   const pl = playlist(id), list = pl.recipes();
@@ -521,6 +533,7 @@ async function renderPlaylist(fetch_ = true, enter = fetch_) {
     <div class="lib-top" id="libtop">
       <button class="icon-btn glass press" data-act="back" aria-label="Back">${I.back}</button>
       <div class="compact">${esc(pl.title)}</div>
+      ${pl.own ? `<button class="icon-btn glass press coll-more" data-act="coll-more" aria-label="Rename or delete">${I.more}</button>` : ""}
     </div>
     <div class="lib-top-space"></div>
     <h1 class="large-title" id="ltitle">${esc(pl.title)}</h1>
@@ -530,11 +543,129 @@ async function renderPlaylist(fetch_ = true, enter = fetch_) {
   </main>`;
   if (!fetch_) window.scrollTo(0, scroll);
   $('[data-act="back"]').onclick = goBack;
+  $('[data-act="coll-more"]')?.addEventListener("click", () => openCollectionSheet(pl.id));
   bindTopBar();
   GlassLight.update();
 }
 
 const goBack = () => { if (history.length > 1 && state.recipes) history.back(); else location.hash = "#/"; };
+
+// ------------------------------------------------------------------ your own collections
+// Kept on Home Assistant, so every device shows the same. A recipe can be in several;
+// deleting a collection never deletes a recipe.
+const collectionsOf = (r) => (state.collections || r.all_collections || []).filter((c) => r.collections?.includes(c.id));
+
+// Under the title of a recipe: the collections it is in, or the way to add it to one.
+function collectHTML(r) {
+  const names = collectionsOf(r).map((c) => c.name);
+  return `<button class="collect-chip glass press ${names.length ? "in" : ""}" data-act="collect">${names.length ? I.folder : I.folderAdd}<span>${esc(names.join(" · ") || "Add to collection")}</span></button>`;
+}
+const bindCollect = (r) => $('[data-act="collect"]')?.addEventListener("click", () => openCollectSheet(r));
+
+// What the server says the recipe is in, everywhere it is shown.
+function setMembership(r, ids) {
+  r.collections = ids;
+  const item = listItem(r.id);
+  if (item) item.collections = ids;
+  if (state.current?.id === r.id) state.current.collections = ids;
+  const chip = $(`.detail[data-id="${r.id}"] .collect-chip`);
+  if (chip) { chip.outerHTML = collectHTML(r); bindCollect(r); }
+}
+
+function openCollectSheet(r) {
+  openSheet(`<h3>Collections</h3>
+    <p class="hint" id="coll-hint">Group recipes your way, for example Guests or Meal prep.</p>
+    <div class="menu colls" id="colls"></div>
+    <div class="new-coll"><input class="field" id="coll-new" placeholder="New collection" maxlength="40" enterkeyhint="done" autocomplete="off">
+      <button class="btn primary press" id="coll-add">Add</button></div>`,
+  (sh) => {
+    let busy = false, touched = false;
+    const draw = () => {
+      const all = state.collections || r.all_collections || [];
+      $("#coll-hint", sh).hidden = !!all.length;
+      $("#colls", sh).innerHTML = all.map((c) => {
+        const on = !!r.collections?.includes(c.id);
+        return `<button data-c="${c.id}" aria-pressed="${on}">${I.folder}<span>${esc(c.name)}</span>${I.check}</button>`;
+      }).join("");
+    };
+    // another device may have changed things since the page was opened
+    const refresh = async () => {
+      const fresh = await api("/" + r.id);
+      state.collections = fresh.all_collections;
+      setMembership(r, fresh.collections);
+      draw();
+    };
+    const run = async (work) => {
+      if (busy) return;
+      busy = touched = true;
+      try { await work(); draw(); }
+      catch (err) { toast(err.message); await refresh().catch(() => {}); }
+      busy = false;
+    };
+    const member = async (cid, on) => setMembership(r, (await api("/" + r.id, { method: "PATCH", body: { collection: cid, member: on } })).collections);
+    $("#colls", sh).onclick = (e) => {
+      const b = e.target.closest("[data-c]");
+      if (b) run(() => member(b.dataset.c, b.getAttribute("aria-pressed") !== "true"));
+    };
+    const add = () => {
+      const input = $("#coll-new", sh), name = input.value.trim();
+      if (!name) return input.focus();
+      run(async () => {
+        const res = await api("/collections", { method: "POST", body: { name } });
+        state.collections = res.collections;
+        input.value = "";
+        input.blur();
+        await member(res.id, true); // made from a recipe: it goes in
+      });
+    };
+    $("#coll-add", sh).onclick = add;
+    $("#coll-new", sh).onkeydown = (e) => { if (e.key === "Enter") add(); };
+    draw();
+    api("/" + r.id).then((fresh) => {
+      if (touched || !sh.isConnected) return;
+      state.collections = fresh.all_collections;
+      setMembership(r, fresh.collections);
+      draw();
+    }).catch(() => {});
+  });
+}
+
+// ••• on a collection's page
+function openCollectionSheet(cid) {
+  const c = (state.collections || []).find((x) => x.id === cid);
+  if (!c) return;
+  openSheet(`<div class="menu">
+      <button data-m="rename">${I.pen}Rename</button>
+      <button data-m="delete" class="danger">${I.trash}Delete collection</button>
+    </div>`,
+  (sh, close) => {
+    $('[data-m="rename"]', sh).onclick = () => { close(); openRenameSheet(c); };
+    $('[data-m="delete"]', sh).onclick = async () => {
+      close();
+      if (!window.confirm(`Delete “${c.name}”? The recipes stay.`)) return;
+      try { state.collections = (await api("/collections/" + cid, { method: "DELETE" })).collections; }
+      catch (err) { return toast(err.message); }
+      for (const r of state.recipes || []) r.collections = (r.collections || []).filter((x) => x !== cid);
+      goBack();
+    };
+  });
+}
+
+function openRenameSheet(c) {
+  openSheet(`<h3>Rename Collection</h3>
+    <input class="field" id="coll-name" value="${esc(c.name)}" maxlength="40" enterkeyhint="done" autocomplete="off">
+    <div class="actions"><button class="btn primary press" id="coll-save">Save</button></div>`,
+  (sh, close) => {
+    const save = async () => {
+      try { state.collections = (await api("/collections/" + c.id, { method: "PATCH", body: { name: $("#coll-name", sh).value } })).collections; }
+      catch (err) { return toast(err.message); }
+      close();
+      redrawList();
+    };
+    $("#coll-save", sh).onclick = save;
+    $("#coll-name", sh).onkeydown = (e) => { if (e.key === "Enter") save(); };
+  });
+}
 
 // ------------------------------------------------------------------ playlists
 // A row of tiles between the filter chips and the grid. Shuffle opens a random
@@ -568,7 +699,7 @@ function shufflePool() {
 function tileHTML(pl) {
   const n = pl.recipes().length, sub = n ? count(n, "recipe") : pl.none;
   return `<button class="pl-card" role="listitem" data-pl="${pl.id}" aria-label="${esc(pl.title)}, ${esc(sub)}">
-      <div class="art pl-art pl-${pl.id}">${pl.icon}</div>
+      <div class="art pl-art ${pl.own ? `pl-own" style="--h:${hash(pl.id) % 360}` : `pl-${pl.id}`}">${pl.icon}</div>
       <div class="card-title">${esc(pl.title)}</div><div class="card-sub">${esc(sub)}</div></button>`;
 }
 
@@ -926,6 +1057,7 @@ async function renderDetail(id, opts = {}) {
   catch (err) { if (shown()) toast(err.message); else app.innerHTML = errorSplash(err); return; }
   if (route().id !== id) return;
   state.current = r;
+  if (!opts.data) state.collections = r.all_collections; // just fetched: the newest names
   const again = shown() && !opts.slide, y = again ? window.scrollY : 0;
   cleanupPage();
   app.innerHTML = detailHTML(r);
@@ -1297,6 +1429,7 @@ function detailHTML(r) {
       ${r.description ? `<div class="desc">${esc(r.description)}</div>` : ""}
       ${factsHTML(r)}
       ${sourceLink(r)}
+      ${r.status === "ready" ? collectHTML(r) : ""}
     </div>
     ${errorPanel}${busyPanel}
     ${checkHTML(r)}
@@ -1329,6 +1462,7 @@ function bindDetail(r) {
   $('[data-act="week"]')?.addEventListener("click", (e) => toggleWeek(r, e.currentTarget));
   $('[data-act="more"]').onclick = () => openMoreSheet(r);
   bindCooked(r);
+  bindCollect(r);
   $('[data-act="bin"]')?.addEventListener("click", deleteShuffled);
   $('[data-act="fav"]').onclick = async (e) => {
     r.favorite = !r.favorite;

@@ -246,6 +246,42 @@ def cooked_cases():
         yield f"bad date {bad!r}", got, "refused"
 
 
+def collection_cases():
+    """Your own collections (collection.py): names, members, delete keeps the recipes."""
+    collection = pure_package("collection")
+    lists, a, b = [], {"title": "a"}, {"title": "b"}
+    guests = collection.create(lists, "  Dinner   guests ")
+    prep = collection.create(lists, "Meal prep")
+    yield "created in order, spaces tidied", [c["name"] for c in lists], ["Dinner guests", "Meal prep"]
+    yield "id fits a route", guests["id"].startswith("c-") and guests["id"] != prep["id"], True
+
+    def refused(fn, *args):
+        try:
+            fn(*args)
+        except (ValueError, KeyError) as err:
+            return type(err).__name__
+        return None
+
+    yield "bad names refused", [refused(collection.create, lists, n) for n in ("", "   ", None, 5, "x" * 41, "meal PREP")], ["ValueError"] * 6
+    yield "rename to a taken name", refused(collection.rename, lists, guests["id"], "Meal prep"), "ValueError"
+    collection.rename(lists, guests["id"], "dinner Guests")
+    yield "only the capitals changed", lists[0]["name"], "dinner Guests"
+    yield "rename a missing one", refused(collection.rename, lists, "c-none", "x"), "KeyError"
+    collection.set_member(a, guests["id"], True)
+    collection.set_member(a, guests["id"], True)
+    collection.set_member(a, prep["id"], True)
+    collection.set_member(b, guests["id"], True)
+    yield "in several, once each", a["collections"], [guests["id"], prep["id"]]
+    collection.set_member(b, guests["id"], False)
+    yield "taken out: nothing left on the recipe", b, {"title": "b"}
+    collection.delete(lists, [a, b], guests["id"])
+    yield "delete keeps the recipes", (a, b, [c["id"] for c in lists]), ({"title": "a", "collections": [prep["id"]]}, {"title": "b"}, [prep["id"]])
+    yield "delete twice", refused(collection.delete, lists, [a], guests["id"]), "KeyError"
+    for i in range(collection.MAX_COLLECTIONS - len(lists)):
+        collection.create(lists, f"n{i}")
+    yield "not endless", refused(collection.create, lists, "one more"), "ValueError"
+
+
 def pantry_cases():
     """Which ingredients are pantry staples (pantry.py)."""
     pantry = pure_package("pantry")
@@ -320,7 +356,7 @@ def main():
         if update:
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     amount_cases()
-    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases()]:
+    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *collection_cases()]:
         total += 1
         if got != want:
             failed += 1
