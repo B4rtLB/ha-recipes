@@ -39,7 +39,7 @@ from .const import (
     URL_APP,
     VERSION,
 )
-from . import edit, pdf, video
+from . import check, edit, pantry, pdf, video
 from .pipeline import new_recipe_from_payload, save_upload
 from .store import utcnow_iso
 from .week import week_until
@@ -79,15 +79,20 @@ def serialize(hass: HomeAssistant, recipe: dict[str, Any], *, full: bool) -> dic
     image = media.get("image") or media.get("poster")
     out: dict[str, Any]
     if full:
-        out = {k: v for k, v in recipe.items() if k not in ("input_text", "upload", "page_text", "page_image", "page_jsonld", "versions", "week_added")}
+        out = {k: v for k, v in recipe.items() if k not in ("input_text", "upload", "page_text", "page_image", "page_jsonld", "versions", "week_added", "check_ok")}
         out["restore"] = edit.restorable(recipe)
+        out["staple_names"] = pantry.staple_names(recipe, _data(hass).store.staples)
         if recipe.get("status") == "error" and recipe.get("input_text"):
             out["original_text"] = recipe["input_text"][:5000]
     else:
         out = {k: recipe.get(k) for k in SUMMARY_KEYS}
         out["platform"] = (recipe.get("source") or {}).get("platform")
         out["has_video"] = bool(media.get("video"))
+        out["ingredients"] = [
+            i["name"] for g in recipe.get("ingredient_groups") or [] for i in g.get("items") or [] if i.get("name")
+        ]  # for the search
     out["week_until"] = week_until(recipe)
+    out["check"] = check.open_problems(recipe, _data(hass).store.staples)
     out["image_url"] = _media_url(hass, rid, image)
     if full:
         out["poster_url"] = _media_url(hass, rid, media.get("poster") or media.get("image"))
@@ -284,6 +289,7 @@ class RecipeView(HomeAssistantView):
         """Edit a recipe: simple fields, or its title, servings, ingredients, steps and tips.
 
         ``this_week`` (bool) puts it on the "This week" list or takes it off.
+        ``check_ok`` (true) dismisses the "Check this" flag.
 
         ``base_updated`` (the "updated" the editor started from) guards against
         overwriting a change made in the meantime.
@@ -300,6 +306,10 @@ class RecipeView(HomeAssistantView):
             rating = changes["rating"]
             if rating is not None and not (isinstance(rating, int) and not isinstance(rating, bool) and 1 <= rating <= 5):
                 return self.json_message("rating must be 1 to 5, or null", HTTPStatus.BAD_REQUEST)
+        if "check_ok" in body:
+            if body != {"check_ok": True}:
+                return self.json_message("check_ok must be true, on its own", HTTPStatus.BAD_REQUEST)
+            return self.json(serialize(hass, store.async_dismiss_check(recipe_id), full=True))
         this_week = body.get("this_week")
         if "this_week" in body:
             if not isinstance(this_week, bool):
@@ -346,6 +356,32 @@ class RecipeParseView(HomeAssistantView):
         except (ValueError, TypeError, AttributeError) as err:
             return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
         return self.json({"items": lines, "timers": [s[0]["timers"] if s else [] for s in steps]})
+
+
+class StaplesView(HomeAssistantView):
+    """Pantry staples: unticked in the shopping list. One list for the household."""
+
+    url = URL_API + "/staples"
+    name = "api:recipes:staples"
+
+    async def get(self, request: web.Request) -> web.Response:
+        """Return the list."""
+        hass: HomeAssistant = request.app["hass"]
+        return self.json({"staples": _data(hass).store.staples})
+
+    async def post(self, request: web.Request) -> web.Response:
+        """Body: {"staples": [...]}, or {"staples": null} for the starting list."""
+        hass: HomeAssistant = request.app["hass"]
+        store = _data(hass).store
+        body = await request.json()
+        if not isinstance(body, dict) or "staples" not in body:
+            return self.json_message("Send staples", HTTPStatus.BAD_REQUEST)
+        try:
+            staples = None if body["staples"] is None else pantry.clean_list(body["staples"])
+        except ValueError as err:
+            return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
+        store.async_set_staples(staples)
+        return self.json({"staples": store.staples})
 
 
 class RecipeRestoreView(HomeAssistantView):
@@ -790,7 +826,7 @@ def register_views(hass: HomeAssistant) -> None:
     """Register all HTTP views."""
     for view in (
         AppIndexView, ServiceWorkerView, ManifestView, RecipesListView, SettingsView,
-        RecipeParseView, RecipeRestoreView,
+        RecipeParseView, StaplesView, RecipeRestoreView,
         RecipeView, RecipeRetryView, RecipePhotosView, RecipePhotoView, RecipeShoppingView, RecipeMediaView, RecipePdfView,
         RecipeDebugView, RecipeDebugRerunView, RecipeDebugApplyView,
     ):

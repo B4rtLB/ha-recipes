@@ -15,7 +15,7 @@ import voluptuous as vol
 
 from homeassistant.helpers import config_validation as cv
 
-from . import edit, sources
+from . import check, edit, sources
 from .const import CONF_WEBHOOK_ID, DOMAIN, URL_STATIC
 from .pipeline import RecipeProcessor, new_recipe_from_payload
 from .store import RecipeStore
@@ -105,6 +105,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                     "steps": len(r.get("steps") or []),
                     "total_min": r.get("total_min"),
                     "tags": r.get("tags"),
+                    "check": check.open_problems(r, data.store.staples),
                     "notes": r.get("pipeline_notes"),
                 }
                 for r in recipes[: call.data.get("limit", 20)]

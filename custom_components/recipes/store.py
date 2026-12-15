@@ -14,7 +14,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.util import slugify
 
+from .check import dismiss
 from .const import STORAGE_KEY, STORAGE_VERSION
+from .pantry import DEFAULT_STAPLES
 from .week import set_week
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,6 +47,7 @@ class RecipeStore:
         self.hass = hass
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.recipes: dict[str, dict[str, Any]] = {}
+        self._staples: list[str] | None = None  # None: the starting list
         self.root = media_root(hass)
         # Held by the pipeline while it writes into a media folder, so a folder
         # is never renamed under it.
@@ -54,6 +57,7 @@ class RecipeStore:
         """Load recipes from disk."""
         data = await self._store.async_load()
         self.recipes = (data or {}).get("recipes", {})
+        self._staples = (data or {}).get("staples")
         # One-off cleanup: "Quick" means ready in 30 minutes or less.
         changed = False
         for recipe in self.recipes.values():
@@ -89,7 +93,30 @@ class RecipeStore:
 
     @callback
     def _schedule_save(self) -> None:
-        self._store.async_delay_save(lambda: {"recipes": self.recipes}, 1)
+        def data() -> dict[str, Any]:
+            own = {} if self._staples is None else {"staples": self._staples}
+            return {"recipes": self.recipes, **own}
+
+        self._store.async_delay_save(data, 1)
+
+    @property
+    def staples(self) -> list[str]:
+        """Pantry staples: your list, else the starting list."""
+        return DEFAULT_STAPLES if self._staples is None else self._staples
+
+    @callback
+    def async_set_staples(self, staples: list[str] | None) -> None:
+        """Save your own list, or go back to the starting list with None."""
+        self._staples = staples
+        self._schedule_save()
+
+    @callback
+    def async_dismiss_check(self, recipe_id: str) -> dict[str, Any]:
+        """"It's fine" on a flagged recipe. Not an edit: "updated" stays."""
+        recipe = self.recipes[recipe_id]
+        dismiss(recipe, self.staples)
+        self._schedule_save()
+        return recipe
 
     def media_dir(self, recipe_id: str) -> Path:
         """Return the media folder for a recipe (not created)."""

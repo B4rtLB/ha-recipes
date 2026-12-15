@@ -775,6 +775,79 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await page.evaluate(() => { Date.now = window.__now; location.hash = '#/'; });
   await page.waitForSelector('.pl-row');
 
+  // ingredient search, pantry staples and "Check this", on two recipes made for it
+  const made = async (title, lines, servings, steps) => {
+    const id = (await api_('', 'POST', { text: title + ' is a test recipe with enough words to be read by the fake AI', force: true })).id;
+    for (let i = 0; i < 60 && (await api_('/' + id, 'GET')).status !== 'ready'; i++) await page.waitForTimeout(500);
+    await api_('/' + id, 'PATCH', { title, servings, ingredient_groups: [{ items: lines.map((line) => ({ line })) }], steps: steps.map((text) => ({ text })) });
+    return id;
+  };
+  const green = await made('Green rice bowl', ['200 g tofu', '100 g spinach', '150 g basmati rice', '1 tsp salt', 'black pepper to taste', '1 red bell pepper', '2 tbsp olive oil'], 2, ['Cook the rice.']);
+  const bare = await made('Mystery noodles', ['noodles', '100 g spinach'], null, []);
+  await page.goto('/recipes/');
+  await page.waitForSelector('.grid .card');
+  await page.click('[data-act="search"]');
+  const cards = () => page.$$eval('.grid .card', (c) => c.map((x) => [x.querySelector('.card-title').textContent, x.querySelector('.card-sub').textContent]));
+  await page.fill('#q', 'tofu, spinach, rice');
+  await page.waitForTimeout(500);
+  const found = await cards();
+  ok(found[0][0] === 'Green rice bowl' && found[0][1].startsWith('3 of 3'), `most matches first ${JSON.stringify(found.slice(0, 3))}`);
+  ok(found.some(([t, sub]) => t === 'Mystery noodles' && sub.startsWith('1 of 3')), 'and partly matching ones after it');
+  await shot('37-search-ingredients');
+  await page.fill('#q', 'spinach');
+  await page.waitForTimeout(300);
+  const one = await cards();
+  ok(one.length >= 2 && one.every(([, sub]) => !sub.includes(' of ')), `one ingredient is found too ${one.length}`);
+  await page.click('[data-act="close-search"]');
+
+  // flagged on the card and the page; "It's fine" takes it away
+  const flagged = (id) => page.$(`.card[href="#/r/${id}"] .flag`);
+  ok(!!(await flagged(bare)) && !(await flagged(green)), 'only the incomplete recipe is flagged');
+  await shot('38-check-library');
+  await page.click(`.grid .card[href="#/r/${bare}"]`);
+  await page.waitForSelector('#checkpanel');
+  await page.waitForTimeout(600);
+  const why = await page.$$eval('#checkpanel li', (l) => l.map((x) => x.textContent));
+  ok(why.join(';') === 'No amount for noodles;No steps;No number of servings', `why ${why}`);
+  await shot('39-check-recipe');
+  await page.click('[data-act="check-ok"]');
+  await page.waitForSelector('#checkpanel', { state: 'detached' });
+  await page.click('[data-act="back"]');
+  await page.waitForSelector('.grid .card');
+  await page.waitForTimeout(500);
+  ok(!(await flagged(bare)) && (await api_('/' + bare, 'GET')).check.length === 0, 'dismissed for good');
+
+  // staples are listed but not selected; the list is edited in Settings
+  const picked = async () => {
+    await page.click('[data-act="shop"]');
+    await page.waitForSelector('#shop');
+    await page.waitForTimeout(600);
+    return page.$$eval('#shop .ing:not(.done) .txt', (l) => l.map((x) => x.textContent));
+  };
+  await page.goto('/recipes/#/r/' + green);
+  await page.waitForSelector('[data-act="shop"]');
+  const off = await picked();
+  ok(off.join(';') === '1 tsp salt;black pepper, to taste;2 tbsp olive oil', `staples unticked, bell pepper not ${off}`);
+  await shot('40-shopping-staples');
+  await page.goto('/recipes/');
+  await page.waitForSelector('.grid .card');
+  await page.click('[data-act="settings"]');
+  await page.waitForSelector('#staples');
+  await page.waitForTimeout(500);
+  await page.$eval('#staples', (e) => { e.value += '\ntofu'; e.scrollIntoView({ block: 'center' }); });
+  await shot('41-settings-staples');
+  await page.click('#staples-save');
+  await page.waitForTimeout(600);
+  ok((await api_('/staples', 'GET')).staples.includes('tofu'), 'staples saved from Settings');
+  await page.goto('/recipes/#/r/' + green);
+  await page.waitForSelector('[data-act="shop"]');
+  ok((await picked()).join(';').includes('200 g tofu'), 'own staple is unticked too');
+  await api_('/staples', 'POST', { staples: null });
+  await api_('/' + bare, 'DELETE');
+  await api_('/' + green, 'DELETE');
+  await page.goto('/recipes/');
+  await page.waitForSelector('.grid .card');
+
   // wide screen: developer sidebar next to the recipe
   const wide = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: 'dark', baseURL: BASE });
   await wide.addInitScript((r) => localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })), refresh);

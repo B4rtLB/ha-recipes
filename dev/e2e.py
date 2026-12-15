@@ -268,6 +268,22 @@ ok(week("yes")[0] == 400 and req("PATCH", "/api/recipes/nope", {"this_week": Tru
 s, r, _ = req("PATCH", url, {"this_week": False, "favorite": True}); ok(s == 200 and r["week_until"] is None and r["favorite"], "together with another change")
 ok(req("GET", url)[1]["title"] == before["title"], "the recipe itself is untouched")
 
+# pantry staples: a list on the server, the recipe says which of its ingredients are in it
+s, r, _ = req("GET", "/api/recipes/staples"); ok(s == 200 and "salt" in r["staples"], f"starting staples {s}")
+start = r["staples"]
+ok(in_list()["ingredients"] == [i["name"] for g in before["ingredient_groups"] for i in g["items"]], f"ingredient names in the list {in_list()['ingredients']}")
+name = before["ingredient_groups"][0]["items"][0]["name"]
+s, r, _ = req("POST", "/api/recipes/staples", {"staples": [" " + name.upper(), "salt", "salt", ""]}); ok(s == 200 and r["staples"] == [name.lower(), "salt"], f"own staples {r}")
+ok(name in req("GET", url)[1]["staple_names"], "recipe names its staples")
+s, _, _ = req("POST", "/api/recipes/staples", {"staples": "salt"}); ok(s == 400, f"bad staples refused {s}")
+s, r, _ = req("POST", "/api/recipes/staples", {"staples": None}); ok(s == 200 and r["staples"] == start, "back to the starting list")
+# "Check this": no servings and a missing amount are flagged, "It's fine" is not an edit
+req("PATCH", url, {"servings": None, "ingredient_groups": [{"items": [{"line": "tofu"}, {"line": "salt to taste"}]}]})
+r = req("GET", url)[1]
+ok(r["check"] == ["No amount for tofu", "No number of servings"] and in_list()["check"] == r["check"], f"flagged {r['check']}")
+s, f_, _ = req("PATCH", url, {"check_ok": True}); ok(s == 200 and f_["check"] == [] and f_["updated"] == r["updated"] and "check_ok" not in f_ and in_list()["check"] == [], f"dismissed {s}")
+ok(req("PATCH", url, {"check_ok": "yes"})[0] == 400, "bad check_ok refused")
+
 # app shell
 s, html, _ = req("GET", "/recipes/", auth=False, raw=True); ok(s == 200 and b"app.js?v=" in html and b"__VERSION__" not in html, "index served")
 s, js, h = req("GET", "/recipes/sw.js", auth=False, raw=True); ok(s == 200 and h.get("Service-Worker-Allowed") == "/recipes/", "sw headers")

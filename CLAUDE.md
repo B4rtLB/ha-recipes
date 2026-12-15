@@ -18,6 +18,8 @@ This repo is **public** (HACS installs from GitHub). Never commit URLs, webhook 
 | `custom_components/recipes/views.py` | HTTP API (`/api/recipes...`), app shell, signed media with Range support, webhook payload parsing, settings (integration options + cookies, admin), developer endpoints (`/api/recipes/<id>/debug`, `/debug/rerun`, `/debug/apply`, admin) |
 | `custom_components/recipes/edit.py` | Editing by hand, pure Python: validates the PATCH body, reads typed ingredient lines (`parse_line`: parser plus typed capitals and the source's amount when the amount is unchanged), keeps versions (`mark_edit`, `before_reread`, `restore`, `carry_tips`) |
 | `custom_components/recipes/store.py` | All recipes in one HA Store (`.storage/recipes.recipes`), media in `/media/recipes/<slug-of-title>-<id>/` (`recipe["folder"]`; renamed when the title changes, never while the pipeline holds `media_lock`) |
+| `custom_components/recipes/pantry.py` | Pantry staples, pure Python: the starting list (English + Dutch), `is_staple` (whole-name match, tested in `test_parser.py`) |
+| `custom_components/recipes/check.py` | The "Check this" flag, pure Python: `problems`, `open_problems`, `dismiss` (tested in `test_parser.py`) |
 | `custom_components/recipes/week.py` | The "This week" list, pure Python: add / remove / 7-day expiry (tested in `test_parser.py`) |
 | `custom_components/recipes/pdf.py` | "Share as PDF", pure Python + Pillow: `recipe_pdf` writes the PDF by hand (built-in Helvetica, Windows-1252 only, so emoji are dropped and ⅓ becomes 1/3; no PDF library or font files), dark app look on phone-shaped pages, thumbnail, tappable link to the original (`source_url` strips tracking parameters), amounts scaled to `?servings=` with the same rounding as `formatQty` in `app.js`, cups and ounces with `?units=original`, alternative steps as 2A / 2B (`step_numbers`). Never rating, own tips or developer data. Served by `GET /api/recipes/<id>/pdf` |
 | `custom_components/recipes/config_flow.py` | Setup + options (AI Task, STT, language, transcribe, to-do list, notify) |
@@ -56,6 +58,12 @@ This repo is **public** (HACS installs from GitHub). Never commit URLs, webhook 
 - Ticking a step works like ticking an ingredient; a ticked step folds to one struck-through line (no tip, timers or switch; tap to open). Ingredient and step ticks live only in memory (`state.ingsDone` / `state.stepsDone`) and are gone once the recipe is left.
 - Filters are never remembered: none on a fresh start, and they are cleared when the app comes back to the foreground (not during a shuffle session).
 - Closing a recipe shows the cached library at once and refreshes it afterwards; waiting for the server left the recipe on screen, scrolled to its top. `history.scrollRestoration` is `manual`, the library scroll is kept in `state.libraryY`.
+
+## Search, pantry staples, "Check this"
+
+- Search matches titles, tags and ingredient names (the list API has `ingredients`: names only). Several ingredients with commas ("tofu, spinach, rice"): only ingredients count, most matches first, cards show "2 of 3". A term matches the start of a word, or the end of one for Dutch compounds ("rijst" in "basmatirijst"); no synonyms or translation.
+- Pantry staples: listed in the shopping sheet but not selected. One household list on the server (Store key `staples`, absent = the starting list in `pantry.py`; `GET`/`POST /api/recipes/staples`, any user), edited in Settings. The whole ingredient name must be a staple, apart from words like "fine", "freshly ground", "extra virgin"; "salt and pepper" needs both. "bell pepper", "sesame oil" and "1 pepper" (a count) are not staples. The full recipe has `staple_names`; the matching is only in Python.
+- "Check this": on the card and the recipe page for ready recipes with no ingredients, no steps, neither `servings` nor `servings_text`, or an ingredient without amount (no qty, unit or original). No amount is fine for staples, "to taste", "for garnish", toppings sections, amounts in words ("a handful", "juice of 1 lemon"), ice and cooking spray. Nothing is stored for the flag, so it covers old recipes. "It's fine" (`PATCH {"check_ok": true}`, not an edit) stores what was flagged in `recipe["check_ok"]`; only a new problem brings it back. `recipes.status` lists `check` per recipe.
 
 ## Settings and developer view
 

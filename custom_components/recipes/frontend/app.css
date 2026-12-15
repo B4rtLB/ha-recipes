@@ -9,6 +9,7 @@
   --label-2: rgba(235, 235, 245, 0.62);
   --label-3: rgba(235, 235, 245, 0.32);
   --sep: rgba(84, 84, 88, 0.55);
+  --warn: #ffb340;
   --accent: #fa2d48;
   --accent-soft: rgba(250, 45, 72, 0.16);
   --ok: #30d158;
@@ -165,6 +166,10 @@ img { display: block; }
   display: grid; place-items: center; color: #fff;
 }
 .art .badge svg { width: 12px; height: 12px; margin-left: 2px; }
+.art .flag {
+  position: absolute; left: 8px; top: 8px; padding: 5px 9px; border-radius: 12px;
+  font-size: 12px; font-weight: 600; color: var(--warn);
+}
 .card-title {
   margin-top: 8px; font-size: 15px; font-weight: 500; line-height: 1.25;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -467,6 +472,11 @@ img { display: block; }
 .error-panel h3 { margin: 0 0 6px; font-size: 17px; }
 .error-panel p { margin: 0; color: var(--label-2); font-size: 15px; }
 .error-panel .row { display: flex; gap: 10px; margin-top: 14px; }
+
+.check-panel { margin: 18px var(--gutter) 0; padding: 16px; border-radius: 16px; background: var(--bg-elev); font-size: 15px; line-height: 1.45; }
+.check-panel b { display: block; color: var(--warn); font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; }
+.check-panel ul { margin: 6px 0 12px; padding: 0; list-style: none; color: var(--label-2); }
+.check-panel .row { display: flex; gap: 10px; }
 
 .btn {
   height: 50px; border-radius: 25px; padding: 0 22px; font-weight: 600; font-size: 17px;

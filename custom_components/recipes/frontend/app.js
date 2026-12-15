@@ -263,7 +263,7 @@ function schedulePoll() {
     if (before === after || route().name === "detail") return;
     if (route().name === "week") return renderWeek(false);
     const typing = document.activeElement?.id === "q", grid = $(".grid");
-    if (typing && grid) grid.innerHTML = visibleRecipes().map(cardHTML).join("");
+    if (typing && grid) grid.innerHTML = gridHTML(visibleRecipes());
     else if (!typing) renderLibrary(false);
   }, 3000);
 }
@@ -335,9 +335,34 @@ function visibleRecipes() {
   let list = state.recipes || [];
   if (state.tab === "fav") list = list.filter((r) => r.favorite);
   if (state.filters.size) list = list.filter(matchesFilters);
-  const q = state.search.trim().toLowerCase();
-  if (q) list = list.filter((r) => (r.title || "").toLowerCase().includes(q) || (r.tags || []).some((t) => t.toLowerCase().includes(q)));
-  return list;
+  const terms = searchTerms();
+  if (!terms.length) return list;
+  if (terms.length === 1) {
+    const q = terms[0];
+    return list.filter((r) => (r.title || "").toLowerCase().includes(q) || (r.tags || []).some((t) => t.toLowerCase().includes(q)) || hasIngredient(r, q));
+  }
+  // Several ingredients: the recipes that use most of them first (the sort keeps newest first within a count).
+  return list.map((r) => [matchCount(r, terms), r]).filter(([n]) => n).sort((a, b) => b[0] - a[0]).map(([, r]) => r);
+}
+
+// "tofu, spinach, rice"
+const searchTerms = () => [...new Set(state.search.toLowerCase().split(",").map((t) => t.trim()).filter(Boolean))];
+const matchCount = (r, terms) => terms.filter((t) => hasIngredient(r, t)).length;
+
+// A term matches where a word starts ("egg", "eggs"), or ends a longer word for Dutch compounds
+// ("basmatirijst" has "rijst"). A plural also finds the singular.
+function hasIngredient(r, term) {
+  const forms = [term, ...[/ies$/, /es$/, /s$/].filter((re) => term.length > 3 && re.test(term)).map((re) => term.replace(re, re.source === "ies$" ? "y" : ""))];
+  return (r.ingredients || []).some((name) => {
+    const text = " " + name.toLowerCase().replace(/[-()\/,]+/g, " ") + " ";
+    return forms.some((f) => text.includes(" " + f) || (f.length > 3 && text.includes(f + " ")));
+  });
+}
+
+function gridHTML(list) {
+  const terms = searchTerms();
+  if (terms.length < 2) return list.map((r) => cardHTML(r)).join("");
+  return list.map((r) => cardHTML(r, [`${matchCount(r, terms)} of ${terms.length}`, minutesLabel(r.total_min), r.rating ? `★ ${r.rating}` : ""].filter(Boolean).join(" · "))).join("");
 }
 
 function cardHTML(r, line) {
@@ -348,8 +373,9 @@ function cardHTML(r, line) {
   if (r.status === "error") state_ = `<div class="state glass dense"><span class="err-dot"></span>Couldn't read</div>`;
   const art = r.image_url ? lazyImg(r.image_url, r.title) : genArt(r.title || (busy ? "" : "Recipe"));
   const badge = r.has_video && !busy ? `<span class="badge glass">${I.play}</span>` : "";
+  const flag = r.check?.length ? `<span class="flag glass dense">Check this</span>` : "";
   return `<a class="card" href="#/r/${r.id}">
-    <div class="art ${busy ? "busy" : ""}">${art}${badge}${state_}</div>
+    <div class="art ${busy ? "busy" : ""}">${art}${badge}${flag}${state_}</div>
     <div class="card-title">${esc(r.title || (busy ? "Saving recipe…" : "Untitled"))}</div>
     <div class="card-sub">${esc(sub || (busy ? "Processing" : ""))}</div>
   </a>`;
@@ -403,7 +429,7 @@ async function renderLibrary(fetch_ = true, enter = fetch_) {
     <div class="chips">${chipsHTML()}</div>
     ${playlistsHTML()}
     ${list.length ? `<div class="section-head"><h2>${esc(filterTitle())}</h2></div>
-      <div class="grid">${list.map(cardHTML).join("")}</div>`
+      <div class="grid">${gridHTML(list)}</div>`
       : emptyHTML()}
   </main>
   ${tabbarHTML()}`;
@@ -814,7 +840,7 @@ function bindLibrary() {
     state.search = q.value;
     const grid = $(".grid");
     const list = visibleRecipes();
-    if (grid && list.length) grid.innerHTML = list.map(cardHTML).join("");
+    if (grid && list.length) grid.innerHTML = gridHTML(list);
     else { renderLibrary(false); const nq = $("#q"); nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); }
   };
 }
@@ -1076,9 +1102,10 @@ function ingredientText(it, factor, units = "metric") {
 function openShoppingSheet(r) {
   const factor = r.servings ? store.get("servings." + r.id, r.servings) / r.servings : 1;
   const units = unitsMode(r);
-  const rows = [...ingredientRows(r)].map(([it, k], i) => ({ key: String(i), text: ingredientText(it, factor, units), on: !state.ingsDone.has(k) }));
+  const staples = new Set(r.staple_names || []); // in the pantry: listed, but unticked
+  const rows = [...ingredientRows(r)].map(([it, k], i) => ({ key: String(i), text: ingredientText(it, factor, units), on: !state.ingsDone.has(k) && !staples.has(it.name) }));
   openSheet(`<h3>Shopping List</h3>
-    <p class="hint">Ingredients you already ticked off are left out.</p>
+    <p class="hint">What you ticked off and your pantry staples are not selected. Staples are set in Settings.</p>
     <ul class="ingredients" id="shop">${rows.map((x) => `<li class="ing ${x.on ? "done" : ""}" data-k="${x.key}"><span class="check">${I.check}</span><span class="txt" style="text-decoration:none;color:var(--label)">${esc(x.text)}</span></li>`).join("")}</ul>
     <div class="actions"><button class="btn primary press" id="shop-go">Add to list</button></div>`,
   (sh, close) => {
@@ -1138,6 +1165,23 @@ async function toggleWeek(r, button) {
   } catch (err) { toast(err.message); delete button.dataset.busy; }
 }
 
+// Probably read incompletely (check.py says why). "It's fine" hides it until something new is wrong.
+function checkHTML(r) {
+  if (!r.check?.length) return "";
+  return `<div class="check-panel" id="checkpanel"><b>Check this</b>
+    <ul>${r.check.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+    <div class="row"><button class="chip glass press" data-act="edit">Edit recipe</button>
+    <button class="chip glass press" data-act="check-ok">It's fine</button></div></div>`;
+}
+
+async function dismissCheck(r) {
+  try { await api("/" + r.id, { method: "PATCH", body: { check_ok: true } }); } catch (err) { return toast(err.message); }
+  r.check = [];
+  const item = (state.recipes || []).find((x) => x.id === r.id);
+  if (item) item.check = [];
+  $("#checkpanel")?.remove();
+}
+
 function detailHTML(r) {
   const busy = r.status === "queued" || r.status === "processing";
   const servings = r.servings || null;
@@ -1172,6 +1216,7 @@ function detailHTML(r) {
       ${sourceLink(r)}
     </div>
     ${errorPanel}${busyPanel}
+    ${checkHTML(r)}
     ${photosHTML(r)}
     ${(r.ingredient_groups || []).length ? `<section class="block">
       <div class="block-head"><div class="head-left"><h2>Ingredients</h2>${r.status === "ready" ? `<button class="edit-chip press" data-act="edit">Edit</button>` : ""}</div>
@@ -1237,7 +1282,8 @@ function bindDetail(r) {
     window.scrollTo(0, 0);
   });
   $('[data-act="shop"]')?.addEventListener("click", () => openShoppingSheet(r));
-  $('[data-act="edit"]')?.addEventListener("click", () => editRecipe(r));
+  $$('[data-act="edit"]').forEach((b) => b.onclick = () => editRecipe(r));
+  $('[data-act="check-ok"]')?.addEventListener("click", () => dismissCheck(r));
   $('[data-act="tips"]')?.addEventListener("click", () => openTipsSheet(r));
   $('[data-act="delete"]')?.addEventListener("click", () => removeRecipe(r));
 
@@ -1848,8 +1894,8 @@ async function removeRecipe(r) {
 }
 
 async function openSettingsSheet() {
-  let info = {};
-  try { info = await api("/settings"); } catch (err) { toast(err.message); }
+  let info = {}, staples = null;
+  try { [info, { staples }] = await Promise.all([api("/settings"), api("/staples")]); } catch (err) { toast(err.message); }
   const mode = store.get("timerMode", "clock");
   const shortcut = store.get("timerShortcut", "Recipe Timer");
   const opts = info.options || {}, choices = info.choices || {};
@@ -1882,6 +1928,11 @@ async function openSettingsSheet() {
       <p class="hint" style="text-align:left">Instagram blocks some downloads without a login. Paste the <b>sessionid</b> cookie (or a cookies.txt export) of an Instagram account here. A second account is safest. ${info.instagram_cookies ? "<b>Cookies are set.</b>" : ""}</p>
       <textarea class="field" id="ig" rows="2" placeholder="${info.instagram_cookies ? "Paste new cookies to replace, or leave empty and save to remove" : "sessionid=…"}"></textarea>
       <div class="actions"><button class="btn plain press" id="ig-save">Save cookies</button></div>` : ""}
+    ${staples ? `<div class="sub-h">Pantry staples</div>
+      <p class="hint" style="text-align:left">Not selected when you add a recipe to the shopping list. One per line, matched on the whole name: “pepper” does not match “bell pepper”.</p>
+      <textarea class="field" id="staples" rows="6" autocapitalize="off" spellcheck="false">${esc(staples.join("\n"))}</textarea>
+      <div class="actions"><button class="btn plain press" id="staples-reset">Starting list</button>
+      <button class="btn plain press" id="staples-save">Save staples</button></div>` : ""}
     <div class="sub-h">About</div>
     <div class="kv"><span>Recipes</span><span>${info.count ?? "–"}</span></div>
     ${info.errors ? `<div class="kv"><span>Couldn't read</span><span>${info.errors}</span></div>` : ""}
@@ -1910,6 +1961,17 @@ async function openSettingsSheet() {
       try { const res = await api("/settings", { method: "POST", body: { instagram_cookies: $("#ig", sh).value } }); toast(res.instagram_cookies ? "Cookies saved" : "Cookies removed"); }
       catch (err) { toast(err.message, 4000); }
     });
+    const saveStaples = async (list, done) => {
+      try {
+        const res = await api("/staples", { method: "POST", body: { staples: list } });
+        $("#staples", sh).value = res.staples.join("\n");
+        toast(done);
+        await loadList(); // the "Check this" flags depend on the list
+        if (route().name === "library") renderLibrary(false);
+      } catch (err) { toast(err.message); }
+    };
+    $("#staples-save", sh)?.addEventListener("click", () => saveStaples($("#staples", sh).value.split(/[\n,]/), "Staples saved"));
+    $("#staples-reset", sh)?.addEventListener("click", () => window.confirm("Replace your list with the starting list?") && saveStaples(null, "Starting list is back"));
     $("#copy-hook", sh)?.addEventListener("click", () => navigator.clipboard.writeText(location.origin + info.webhook_path).then(() => toast("Copied")));
     $("#logout", sh).onclick = () => { Auth.save(null); location.reload(); };
   });

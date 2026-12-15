@@ -214,6 +214,60 @@ def week_cases():
     yield "a damaged date is ignored", week.week_until({"week_added": "soon"}, start), None
 
 
+def pantry_cases():
+    """Which ingredients are pantry staples (pantry.py)."""
+    pantry = pure_package("pantry")
+    staples = pantry.DEFAULT_STAPLES
+    yes = ["salt", "Sea salt", "flaky sea salt", "freshly ground black pepper", "pepper", "salt and pepper",
+           "salt & freshly cracked pepper", "extra virgin olive oil", "oil for frying", "neutral oil (or butter)",
+           "olive oil, divided", "warm water", "salt to taste", "vers gemalen zwarte peper", "peper en zout", "olijfolie"]
+    no = ["bell pepper", "red bell peppers", "peppers", "cayenne pepper", "Sichuan peppercorns", "pepper flakes",
+          "sesame oil", "chili oil", "oil or butter", "salted butter", "coconut water", "rode peper",
+          "hot pepper", "fresh pepper", "salt and vinegar", ""]
+    yield "staples", [n for n in yes if not pantry.is_staple(n, staples)], []
+    yield "not staples", [n for n in no if pantry.is_staple(n, staples)], []
+    yield "a counted pepper is the vegetable", \
+        [pantry.staple_item({"name": "pepper", "qty": q, "unit": u}, staples) for q, u in ((1, None), (1, "tsp"), (None, None))], \
+        [False, True, True]
+    yield "your own list counts", pantry.is_staple("soy sauce", ["Soy Sauce"]), True
+    yield "typed list is cleaned", pantry.clean_list(["  Salt ", "", "salt", "Soy  sauce"]), ["salt", "soy sauce"]
+
+
+def check_cases():
+    """The "Check this" flag (check.py)."""
+    check = pure_package("check")
+
+    def item(name, qty=None, unit=None, note=None, original=None):
+        return {"name": name, "qty": qty, "qty_max": None, "unit": unit, "note": note, "original": original}
+
+    def recipe(*items, steps=({"text": "Mix."},), servings=2, group=None, **more):
+        return {"status": "ready", "servings": servings, "steps": list(steps),
+                "ingredient_groups": [{"name": group, "items": list(items)}], **more}
+
+    def texts(r, staples=()):
+        return check.open_problems(r, list(staples))
+
+    fine = [item("flour", 200, "g"), item("salt", note="to taste"), item("salt and pepper"), item("oil for frying"),
+            item("coriander", note="for garnish"), item("juice of 1 lemon"), item("a handful of spinach"),
+            item("basil", unit="pinch"), item("koriander", note="ter garnering"), item("ice cubes"), item("sesame seeds to serve")]
+    yield "nothing to check", texts(recipe(*fine)), []
+    yield "no amounts wanted under toppings", texts(recipe(item("spring onion"), group="Toppings")), []
+    yield "a missing amount", texts(recipe(item("rice"), item("eggs"))), ["No amount for rice, eggs"]
+    yield "no steps, no servings", texts(recipe(item("rice", 1, "cup"), steps=(), servings=None)), ["No steps", "No number of servings"]
+    yield "servings in words count", texts(recipe(item("rice", 1, "cup"), servings=None, servings_text="12 cookies")), []
+    yield "no ingredients", texts(recipe()), ["No ingredients"]
+    yield "not while it is being read", texts({"status": "processing"}), []
+    yield "your own staples need no amount", texts(recipe(item("soy sauce")), ["soy sauce"]), []
+
+    r = recipe(item("rice"), servings=None)
+    check.dismiss(r, [])
+    yield "it's fine: gone", texts(r), []
+    r["ingredient_groups"][0]["items"][0]["qty"] = 200
+    yield "stays gone when part is repaired", texts(r), []
+    r["ingredient_groups"][0]["items"].append(item("tofu"))
+    yield "a new problem brings it back", texts(r), ["No amount for tofu", "No number of servings"]
+
+
 def main():
     update = "--update" in sys.argv
     failed = total = 0
@@ -234,7 +288,7 @@ def main():
         if update:
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     amount_cases()
-    for label, got, want in [*edit_cases(), *read_cases(), *week_cases()]:
+    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *pantry_cases(), *check_cases()]:
         total += 1
         if got != want:
             failed += 1
