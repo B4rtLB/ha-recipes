@@ -26,6 +26,11 @@ for _ in range(60):
     try:
         status = call("GET", "/api/onboarding")
         break
+    except urllib.error.HTTPError as err:
+        if err.code == 404:  # already onboarded: Home Assistant drops the endpoint after a restart
+            status = [{"step": "user", "done": True}]
+            break
+        time.sleep(2)
     except (urllib.error.URLError, ConnectionError):
         time.sleep(2)
 else:

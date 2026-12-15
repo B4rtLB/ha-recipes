@@ -4,8 +4,6 @@ Bart's personal recipe app. Recipes are shared from the iPhone (TikTok, Instagra
 
 This repo is **public** (HACS installs from GitHub). Never commit URLs, webhook ids, tokens, cookies or other personal data. Bart's Nabu Casa URL and webhook id are not in the repo; ask him if you need them.
 
-Open work is in `TODO.md`.
-
 ## Layout
 
 | Path | What |
