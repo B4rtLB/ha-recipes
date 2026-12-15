@@ -11,7 +11,7 @@ New fixtures: dev/make_golden.py turns a debug.json into a sanitized golden file
 """
 
 import importlib.util, json, pathlib, re, sys, types, zlib
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "custom_components" / "recipes"
 GOLDEN = pathlib.Path(__file__).resolve().parent / "golden"
@@ -214,6 +214,38 @@ def week_cases():
     yield "a damaged date is ignored", week.week_until({"week_added": "soon"}, start), None
 
 
+def cooked_cases():
+    """The cooked log (cooked.py): one entry per day, undo, what the app gets."""
+    cooked = pure_package("cooked")
+    today = date(2026, 3, 10)
+    r: dict = {}
+    yield "never made", cooked.summary(r), {"times_cooked": 0, "last_cooked": None}
+    cooked.set_cooked(r, True, today, today)
+    cooked.set_cooked(r, True, today, today)
+    yield "twice on a day counts once", cooked.summary(r), {"times_cooked": 1, "last_cooked": "2026-03-10"}
+    cooked.set_cooked(r, True, date(2026, 1, 2), today)
+    yield "an earlier day is not the last", cooked.summary(r), {"times_cooked": 2, "last_cooked": "2026-03-10"}
+    cooked.set_cooked(r, False, today, today)
+    yield "undo", dict(r), {"cooked": ["2026-01-02"]}
+    cooked.set_cooked(r, False, today, today)
+    cooked.set_cooked(r, False, date(2026, 1, 2), today)
+    yield "nothing left", r, {}
+    yield "no date: today", cooked.parse_day(None, today), today
+    for label, day, want in (("a day ahead is a time zone", date(2026, 3, 11), "ok"), ("later is refused", date(2026, 3, 12), "refused")):
+        try:
+            cooked.set_cooked({}, True, day, today)
+            got = "ok"
+        except ValueError:
+            got = "refused"
+        yield label, got, want
+    for bad in ("yesterday", 5, "2026-13-01"):
+        try:
+            got = cooked.parse_day(bad, today)
+        except ValueError:
+            got = "refused"
+        yield f"bad date {bad!r}", got, "refused"
+
+
 def pantry_cases():
     """Which ingredients are pantry staples (pantry.py)."""
     pantry = pure_package("pantry")
@@ -288,7 +320,7 @@ def main():
         if update:
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     amount_cases()
-    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *pantry_cases(), *check_cases()]:
+    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases()]:
         total += 1
         if got != want:
             failed += 1

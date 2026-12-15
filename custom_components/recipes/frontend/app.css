@@ -95,7 +95,7 @@ img { display: block; }
 
 /* ------------------------------------------------------------- Library */
 
-.library, .week { padding: calc(var(--safe-top) + 8px) 0 calc(var(--safe-bottom) + 120px); }
+.library, .playlist { padding: calc(var(--safe-top) + 8px) 0 calc(var(--safe-bottom) + 120px); }
 .lib-top-space { height: 52px; }
 .lib-top {
   position: fixed; top: calc(var(--safe-top) + 14px); left: 0; right: 0; z-index: 30;
@@ -198,9 +198,32 @@ img { display: block; }
   background: radial-gradient(120% 90% at 0% 0%, hsl(172 62% 42%), transparent 62%),
     radial-gradient(120% 120% at 100% 100%, hsl(212 72% 40%), transparent 66%), hsl(195 55% 21%);
 }
-/* "This week": back top left, the small title stays in the middle */
-.week .lib-top { justify-content: flex-start; }
-.week .grid { margin-top: 18px; }
+.pl-untried {
+  background: radial-gradient(120% 90% at 0% 0%, hsl(40 88% 52%), transparent 62%),
+    radial-gradient(120% 120% at 100% 100%, hsl(18 74% 42%), transparent 66%), hsl(28 60% 22%);
+}
+.pl-awhile {
+  background: radial-gradient(120% 90% at 0% 0%, hsl(262 70% 62%), transparent 62%),
+    radial-gradient(120% 120% at 100% 100%, hsl(232 62% 42%), transparent 66%), hsl(250 45% 23%);
+}
+/* a playlist page: back top left, the small title stays in the middle */
+.playlist .lib-top { justify-content: flex-start; }
+.playlist .grid { margin-top: 18px; }
+.card-made { font-size: 13px; color: var(--label-2); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* cooked log: the button at the end of the recipe page */
+.cooked-log { margin-top: 34px; }
+.cooked-btn {
+  width: 100%; height: 52px; border-radius: 26px; display: flex; align-items: center; justify-content: center; gap: 10px;
+  font-weight: 600; font-size: 17px; background: var(--accent); color: #fff;
+}
+.cooked-btn.done { background: none; color: var(--label); }
+.cooked-btn svg { width: 20px; height: 20px; }
+.cooked-btn.done svg { color: var(--accent); }
+.cooked-undo { margin-left: 8px; color: var(--accent); }
+.cooked-when, .made-line { font-size: 14px; color: var(--label-2); }
+.cooked-when { text-align: center; margin-top: 10px; }
+.made-line { margin-top: 8px; }
 
 /* shuffle session: the recipe page, starting with the picture almost full screen
    (title and stars below it). Horizontal swipes belong to us, vertical ones to the browser. */
@@ -657,6 +680,6 @@ select.field {
 .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--label-3); }
 .dots i.on { background: var(--label); }
 .photo-empty { color: var(--label-2); font-size: 14px; }
-.hero-add { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; z-index: 2; }
+.hero-add { position: absolute; left: 50%; bottom: 82px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; z-index: 2; }
 .hero-add svg { width: 16px; height: 16px; }
 .step .amt { color: var(--label-2); }

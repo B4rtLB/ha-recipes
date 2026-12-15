@@ -268,6 +268,21 @@ ok(week("yes")[0] == 400 and req("PATCH", "/api/recipes/nope", {"this_week": Tru
 s, r, _ = req("PATCH", url, {"this_week": False, "favorite": True}); ok(s == 200 and r["week_until"] is None and r["favorite"], "together with another change")
 ok(req("GET", url)[1]["title"] == before["title"], "the recipe itself is untouched")
 
+# cooked log: once per day, undo, shared through the list, not an edit
+from datetime import date
+log = lambda body: req("PATCH", url, body)
+before = req("GET", url)[1]
+ok(before["times_cooked"] == 0 and before["last_cooked"] is None and in_list()["times_cooked"] == 0, "never cooked")
+s, r, _ = log({"cooked": True}); today = r["last_cooked"]
+ok(s == 200 and r["times_cooked"] == 1 and abs((date.fromisoformat(today) - date.today()).days) <= 1, f"logged today {s} {today}")
+ok(r["updated"] == before["updated"] and "cooked" not in r and in_list()["times_cooked"] == 1 and in_list()["last_cooked"] == today, "in the list, not counted as an edit")
+ok(log({"cooked": True})[1]["times_cooked"] == 1, "twice on a day counts once")
+s, r, _ = log({"cooked": True, "date": "2025-01-05"}); ok(s == 200 and r["times_cooked"] == 2 and r["last_cooked"] == today, "an earlier day")
+s, r, _ = log({"cooked": False, "date": today}); ok(s == 200 and r["times_cooked"] == 1 and r["last_cooked"] == "2025-01-05", "undo takes out that day")
+ok(log({"cooked": False, "date": "2025-01-05"})[1]["times_cooked"] == 0, "back to never")
+ok([log(b)[0] for b in ({"cooked": "yes"}, {"cooked": True, "date": "soon"}, {"cooked": True, "date": "2099-01-01"}, {"cooked": True, "favorite": True})] == [400] * 4
+   and req("PATCH", "/api/recipes/nope", {"cooked": True})[0] == 404, "bad cooked requests refused")
+
 # pantry staples: a list on the server, the recipe says which of its ingredients are in it
 s, r, _ = req("GET", "/api/recipes/staples"); ok(s == 200 and "salt" in r["staples"], f"starting staples {s}")
 start = r["staples"]

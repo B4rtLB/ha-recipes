@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 import logging
 from pathlib import Path
 import secrets
@@ -16,6 +16,7 @@ from homeassistant.util import slugify
 
 from .check import dismiss
 from .const import STORAGE_KEY, STORAGE_VERSION
+from .cooked import set_cooked
 from .pantry import DEFAULT_STAPLES
 from .week import set_week
 
@@ -182,6 +183,14 @@ class RecipeStore:
         """
         recipe = self.recipes[recipe_id]
         set_week(recipe, on)
+        self._schedule_save()
+        return recipe
+
+    @callback
+    def async_set_cooked(self, recipe_id: str, on: bool, day: date, today: date) -> dict[str, Any]:
+        """Log a day the recipe was made, or take it out. Not an edit either."""
+        recipe = self.recipes[recipe_id]
+        set_cooked(recipe, on, day, today)
         self._schedule_save()
         return recipe
 

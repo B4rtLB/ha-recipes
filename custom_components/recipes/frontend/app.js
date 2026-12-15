@@ -54,6 +54,8 @@ const I = {
   code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5"/></svg>',
   tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7a1 1 0 0 1 .7.3l7.6 7.6a1.5 1.5 0 0 1 0 2.1l-6.2 6.2a1.5 1.5 0 0 1-2.1 0L3.8 12.9a1 1 0 0 1-.3-.7z"/><circle cx="8.3" cy="8.3" r="1.4" fill="currentColor"/></svg>',
   week: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10h16M8.5 3.5v3.5M15.5 3.5v3.5M12 12.5v5M9.5 15h5"/></svg>',
+  untried: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.5l1.9 5.1 5.1 1.9-5.1 1.9L11 18.5l-1.9-5.1L4 11.5l5.1-1.9zM18.5 3.5v4M16.5 5.5h4M18.5 17v3.5M16.75 18.75h3.5"/></svg>',
+  awhile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.4M3.5 3.8v4.6h4.6M12 7.8V12l3 2"/></svg>',
   weekOn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10h16M8.5 3.5v3.5M15.5 3.5v3.5M8.8 15l2.2 2.2 4.2-4.4"/></svg>',
   shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.5c5 0 6 10 11 10H21M3 17h3.5c1.8 0 3-1 4-2.2M13.5 9.2C14.5 8 15.7 7 17.5 7H21M18.5 4L21.5 7l-3 3M18.5 14l3 3-3 3"/></svg>',
   doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6"/></svg>',
@@ -209,7 +211,7 @@ const state = {
   ingsDone: new Set(), // crossed-off ingredients and steps, only while this recipe is open
   stepsDone: new Set(),
   libraryY: 0, // where the library was scrolled to when a recipe was opened
-  weekY: 0, // the same for the "This week" page
+  listY: {}, // the same for each playlist page, by id
   loadedAt: 0,
   shuffle: null, // {pool, queue, hist, pos, busy, full}: set while a shuffle session runs
   admin: false,
@@ -261,7 +263,7 @@ function schedulePoll() {
     await loadList().catch(() => {});
     const after = JSON.stringify(state.recipes.map((r) => [r.id, r.status, r.progress]));
     if (before === after || route().name === "detail") return;
-    if (route().name === "week") return renderWeek(false);
+    if (route().name === "playlist") return renderPlaylist(false);
     const typing = document.activeElement?.id === "q", grid = $(".grid");
     if (typing && grid) grid.innerHTML = gridHTML(visibleRecipes());
     else if (!typing) renderLibrary(false);
@@ -272,7 +274,8 @@ function schedulePoll() {
 function route() {
   const m = location.hash.match(/^#\/r\/([\w-]+)/);
   if (m) return { name: "detail", id: m[1] };
-  return { name: location.hash === "#/week" ? "week" : "library" };
+  const list = location.hash.match(/^#\/pl\/([\w-]+)$/);
+  return list && playlist(list[1]) ? { name: "playlist", id: list[1] } : { name: "library" };
 }
 
 async function render() {
@@ -282,14 +285,15 @@ async function render() {
   resetTicks(); // another page: the recipe was closed
   const r = route();
   if (r.name !== "library" && $(".library")) state.libraryY = window.scrollY;
-  if (r.name !== "week" && $(".week")) state.weekY = window.scrollY;
+  const open = $(".playlist");
+  if (open && open.dataset.pl !== r.id) state.listY[open.dataset.pl] = window.scrollY;
   if (r.name !== "detail") state.shuffle = null; // leaving the recipe page ends a shuffle session
   if (r.name === "detail") return renderDetail(r.id);
-  const draw = r.name === "week" ? renderWeek : renderLibrary;
+  const draw = r.name === "playlist" ? renderPlaylist : renderLibrary;
   if (!state.recipes) return draw(true);
   // Show the list we have at once; waiting for the server here left the closed recipe on screen.
   draw(false, true);
-  window.scrollTo(0, r.name === "week" ? state.weekY : state.libraryY);
+  window.scrollTo(0, r.name === "playlist" ? state.listY[r.id] || 0 : state.libraryY);
   return refreshLibrary();
 }
 
@@ -378,6 +382,7 @@ function cardHTML(r, line) {
     <div class="art ${busy ? "busy" : ""}">${art}${badge}${flag}${state_}</div>
     <div class="card-title">${esc(r.title || (busy ? "Saving recipe…" : "Untitled"))}</div>
     <div class="card-sub">${esc(sub || (busy ? "Processing" : ""))}</div>
+    ${r.times_cooked ? `<div class="card-made">${esc(`Made ${agoText(r.last_cooked)} · ${r.times_cooked}×`)}</div>` : ""}
   </a>`;
 }
 
@@ -440,42 +445,88 @@ async function renderLibrary(fetch_ = true, enter = fetch_) {
   GlassLight.update();
 }
 
-// Redraws whichever list page is open: the library or "This week".
+// Redraws whichever list page is open: the library or a playlist.
 function redrawList() {
-  if (route().name === "week") renderWeek(false);
+  if (route().name === "playlist") renderPlaylist(false);
   else if (route().name === "library") renderLibrary(false);
 }
 
-// ------------------------------------------------------------------ this week
+// ------------------------------------------------------------------ this week and the cooked log
 // A list kept on Home Assistant: a recipe added to it drops off 7 days later.
 // The server says until when (week_until); the app only counts the days.
 const DAY = 864e5;
 const inWeek = (r) => !!r.week_until && Date.parse(r.week_until) > Date.now();
 const daysLeft = (r) => Math.min(7, Math.ceil((Date.parse(r.week_until) - Date.now()) / DAY));
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-// soonest to drop off first
-const weekRecipes = () => (state.recipes || []).filter(inWeek).sort((a, b) => Date.parse(a.week_until) - Date.parse(b.week_until));
 
-async function renderWeek(fetch_ = true, enter = fetch_) {
-  const app = $("#app");
+// The cooked log: the server keeps the days, the app gets how often and the last one.
+const AWHILE_DAYS = 42; // made, but not for six weeks: "Been a while"
+function today() {
+  const d = new Date(Date.now()), two = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+const daysSince = (date) => Math.round((Date.parse(today()) - Date.parse(date)) / DAY);
+function agoText(date) {
+  const d = daysSince(date);
+  if (d <= 0) return "today";
+  if (d === 1) return "yesterday";
+  if (d < 14) return `${d} days ago`;
+  if (d < 61) return `${Math.floor(d / 7)} weeks ago`;
+  if (d < 365) return `${Math.floor(d / 30.4)} months ago`;
+  return `${count(Math.floor(d / 365), "year")} ago`;
+}
+const madeText = (r) => r.times_cooked ? `Last made ${agoText(r.last_cooked)} · ${r.times_cooked === 1 ? "once" : `${r.times_cooked} times`}` : "";
+
+// ------------------------------------------------------------------ playlist pages
+// Every tile after Shuffle is one of these: a grid of its recipes, without chips
+// or search. A new playlist only needs an entry here.
+//   recipes()  what is in it, in order        line(r)  the card's second line
+//   none       the tile's text when empty     empty    [heading, text] of an empty page
+const readyRecipes = () => (state.recipes || []).filter((r) => r.status === "ready");
+const playlists = () => [
+  {
+    id: "week", title: "This week", icon: I.week, none: "Nothing yet",
+    // soonest to drop off first
+    recipes: () => (state.recipes || []).filter(inWeek).sort((a, b) => Date.parse(a.week_until) - Date.parse(b.week_until)),
+    line: (r) => `${count(daysLeft(r), "day")} left`,
+    empty: ["Nothing planned", "Tap the calendar button on a recipe to keep it here for 7 days."],
+  },
+  {
+    id: "untried", title: "Not tried yet", icon: I.untried, none: "All tried",
+    recipes: () => readyRecipes().filter((r) => !r.times_cooked), // newest first, as the library
+    empty: ["You've tried them all", "Recipes you have never marked as cooked show up here."],
+  },
+  {
+    id: "awhile", title: "Been a while", icon: I.awhile, none: "Nothing yet",
+    // longest ago first; of two from the same day, the one made more often
+    recipes: () => readyRecipes().filter((r) => r.times_cooked && daysSince(r.last_cooked) >= AWHILE_DAYS)
+      .sort((a, b) => a.last_cooked.localeCompare(b.last_cooked) || b.times_cooked - a.times_cooked),
+    line: () => "", // the "Made …" line says it
+    empty: ["Nothing yet", "Dishes you made, but not in the last six weeks, show up here."],
+  },
+];
+const playlist = (id) => playlists().find((p) => p.id === id);
+
+async function renderPlaylist(fetch_ = true, enter = fetch_) {
+  const app = $("#app"), id = route().id;
   if (fetch_ || !state.recipes) {
     if (!state.recipes) app.innerHTML = `<div class="splash"><div><img src="/recipes/static/icons/icon-180.png" alt=""><p>Loading recipes…</p></div></div>`;
     try { await loadList(); } catch (err) { if (!state.recipes) { app.innerHTML = errorSplash(err); return; } }
-    if (route().name !== "week") return;
+    if (route().id !== id || route().name !== "playlist") return;
   }
   const scroll = window.scrollY;
-  const list = weekRecipes();
-  app.innerHTML = `<main class="week ${enter ? "page" : ""}">
+  const pl = playlist(id), list = pl.recipes();
+  app.innerHTML = `<main class="playlist ${pl.id} ${enter ? "page" : ""}" data-pl="${pl.id}">
     <div class="scroll-edge" id="edge"></div>
     <div class="lib-top" id="libtop">
-      <button class="icon-btn glass press week-back" data-act="back" aria-label="Back">${I.back}</button>
-      <div class="compact">This week</div>
+      <button class="icon-btn glass press" data-act="back" aria-label="Back">${I.back}</button>
+      <div class="compact">${esc(pl.title)}</div>
     </div>
     <div class="lib-top-space"></div>
-    <h1 class="large-title" id="ltitle">This week</h1>
+    <h1 class="large-title" id="ltitle">${esc(pl.title)}</h1>
     <div class="lib-sub">${count(list.length, "recipe")}</div>
-    ${list.length ? `<div class="grid">${list.map((r) => cardHTML(r, `${count(daysLeft(r), "day")} left`)).join("")}</div>`
-      : `<div class="empty">${I.week}<h3>Nothing planned</h3>Tap the calendar button on a recipe to keep it here for 7 days.</div>`}
+    ${list.length ? `<div class="grid">${list.map((r) => cardHTML(r, pl.line?.(r))).join("")}</div>`
+      : `<div class="empty">${pl.icon}<h3>${esc(pl.empty[0])}</h3>${esc(pl.empty[1])}</div>`}
   </main>`;
   if (!fetch_) window.scrollTo(0, scroll);
   $('[data-act="back"]').onclick = goBack;
@@ -492,7 +543,7 @@ const goBack = () => { if (history.length > 1 && state.recipes) history.back(); 
 // to read, or swipe on. A swipe from right to left goes forward (through the
 // history, then on to a new random recipe), a swipe from left to right goes back
 // through the last 5. The trash button clears out a recipe on the spot.
-// The other tile opens "This week".
+// The other tiles open a playlist page.
 const HISTORY = 5; // how many recipes you can go back
 const UNDO_MS = 6000;
 
@@ -514,20 +565,24 @@ function shufflePool() {
   return meals.length ? meals : list;
 }
 
+function tileHTML(pl) {
+  const n = pl.recipes().length, sub = n ? count(n, "recipe") : pl.none;
+  return `<button class="pl-card" role="listitem" data-pl="${pl.id}" aria-label="${esc(pl.title)}, ${esc(sub)}">
+      <div class="art pl-art pl-${pl.id}">${pl.icon}</div>
+      <div class="card-title">${esc(pl.title)}</div><div class="card-sub">${esc(sub)}</div></button>`;
+}
+
 function playlistsHTML() {
   if (state.searching || !(state.recipes || []).some((r) => r.status === "ready")) return "";
   const pool = shufflePool(), n = pool.length;
   const word = pool.every(isMeal) ? "meal" : "recipe";
   const sub = `${n} ${word}${n === 1 ? "" : "s"}${state.filters.size && visibleRecipes().some((r) => r.status === "ready") ? " · filtered" : ""}`;
-  const planned = weekRecipes().length, week = planned ? count(planned, "recipe") : "Nothing yet";
   return `<div class="section-head"><h2>Playlists</h2></div>
   <div class="pl-row" role="list">
     <button class="pl-card" role="listitem" data-pl="shuffle" aria-label="Shuffle, ${esc(sub)}">
       <div class="art pl-art pl-shuffle">${I.shuffle}</div>
       <div class="card-title">Shuffle</div><div class="card-sub">${esc(sub)}</div></button>
-    <button class="pl-card" role="listitem" data-pl="week" aria-label="This week, ${esc(week)}">
-      <div class="art pl-art pl-week">${I.week}</div>
-      <div class="card-title">This week</div><div class="card-sub">${esc(week)}</div></button>
+    ${playlists().map(tileHTML).join("")}
   </div>`;
 }
 
@@ -827,7 +882,7 @@ function bindLibrary() {
     $(".chips").scrollLeft = x;
   });
   $('[data-pl="shuffle"]')?.addEventListener("click", startShuffle);
-  $('[data-pl="week"]')?.addEventListener("click", () => { state.weekY = 0; location.hash = "#/week"; });
+  $$('.pl-card:not([data-pl="shuffle"])').forEach((b) => b.onclick = () => { state.listY[b.dataset.pl] = 0; location.hash = "#/pl/" + b.dataset.pl; });
   $$("[data-tab]").forEach((b) => b.onclick = () => { state.tab = b.dataset.tab; window.scrollTo(0, 0); renderLibrary(false); });
   $('[data-act="add"]').onclick = openAddSheet;
   $('[data-act="settings"]').onclick = openSettingsSheet;
@@ -1165,6 +1220,33 @@ async function toggleWeek(r, button) {
   } catch (err) { toast(err.message); delete button.dataset.busy; }
 }
 
+// The end of the recipe page: log that it was made today. Once logged, the same button undoes it.
+function cookedHTML(r) {
+  const done = !!r.times_cooked && daysSince(r.last_cooked) <= 0;
+  return `<section class="block cooked-log">
+    <button class="cooked-btn press ${done ? "glass done" : ""}" data-act="cooked" aria-pressed="${done}">${I.check}<span>${done ? "Cooked today" : "Cooked it"}</span>${done ? `<span class="cooked-undo">Undo</span>` : ""}</button>
+    ${r.times_cooked ? `<div class="cooked-when">${esc(madeText(r))}</div>` : ""}</section>`;
+}
+
+async function toggleCooked(r, button) {
+  if (button.dataset.busy) return;
+  button.dataset.busy = "1";
+  const on = button.getAttribute("aria-pressed") !== "true";
+  try {
+    // the phone's date: that is the "today" you mean. Undo takes out the day the button showed.
+    const saved = await api("/" + r.id, { method: "PATCH", body: { cooked: on, date: on ? today() : r.last_cooked } });
+    for (const x of [r, listItem(r.id)]) if (x) { x.times_cooked = saved.times_cooked; x.last_cooked = saved.last_cooked; }
+    if ($(".detail")?.dataset.id !== r.id) return;
+    $(".cooked-log").outerHTML = cookedHTML(r);
+    bindCooked(r);
+    const line = $(".made-line");
+    line.textContent = madeText(r);
+    line.hidden = !r.times_cooked;
+    navigator.vibrate?.(10);
+  } catch (err) { toast(err.message); delete button.dataset.busy; }
+}
+const bindCooked = (r) => $('[data-act="cooked"]')?.addEventListener("click", (e) => toggleCooked(r, e.currentTarget));
+
 // Probably read incompletely (check.py says why). "It's fine" hides it until something new is wrong.
 function checkHTML(r) {
   if (!r.check?.length) return "";
@@ -1211,6 +1293,7 @@ function detailHTML(r) {
       ${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ""}
       <h1 class="title" id="title">${esc(r.title || (busy ? "Saving recipe…" : "Untitled"))}</h1>
       ${r.status === "ready" ? ratingHTML(r) : ""}
+      <div class="made-line" ${r.times_cooked ? "" : "hidden"}>${esc(madeText(r))}</div>
       ${r.description ? `<div class="desc">${esc(r.description)}</div>` : ""}
       ${factsHTML(r)}
       ${sourceLink(r)}
@@ -1237,6 +1320,7 @@ function detailHTML(r) {
       ${r.source_notes ? `<div class="notes-box"><b>From the source</b><span>${esc(r.source_notes)}</span></div>` : ""}
       ${r.tags && r.tags.length ? `<div class="tags">${r.tags.map((t) => `<button class="tag press" data-tag="${esc(t)}">#${esc(tagLabel(t))}</button>`).join("")}</div>` : ""}
     </section>` : ""}
+    ${r.status === "ready" ? cookedHTML(r) : ""}
   </div>`;
 }
 
@@ -1244,6 +1328,7 @@ function bindDetail(r) {
   $('[data-act="back"]').onclick = goBack;
   $('[data-act="week"]')?.addEventListener("click", (e) => toggleWeek(r, e.currentTarget));
   $('[data-act="more"]').onclick = () => openMoreSheet(r);
+  bindCooked(r);
   $('[data-act="bin"]')?.addEventListener("click", deleteShuffled);
   $('[data-act="fav"]').onclick = async (e) => {
     r.favorite = !r.favorite;
@@ -2132,7 +2217,7 @@ async function boot() {
     if (document.hidden) return;
     if (!state.shuffle) state.filters.clear(); // opening the app again shows everything
     if (route().name === "library") renderLibrary(true);
-    if (route().name === "week") renderWeek(true, false);
+    if (route().name === "playlist") renderPlaylist(true, false);
   });
 }
 

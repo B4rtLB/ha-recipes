@@ -243,7 +243,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await page.click('[data-dev="close"]');
   ok(!(await page.$('.dev-panel')), 'developer view closes');
 
-  // playlists row: two tiles between the chips and the grid, scrolls sideways
+  // playlists row: the tiles between the chips and the grid, scrolls sideways
   await page.evaluate(() => { location.hash = '#/'; });
   await page.waitForSelector('.pl-row');
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -255,7 +255,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
       snap: getComputedStyle(row).scrollSnapType,
       titles: [...row.querySelectorAll('.card-title')].map((e) => e.textContent), dis: row.querySelectorAll('[aria-disabled="true"]').length };
   });
-  ok(pl.n === 2 && pl.titles.join() === 'Shuffle,This week' && pl.dis === 0, `two playlist tiles ${pl.titles}`);
+  ok(pl.n === 4 && pl.titles.join() === 'Shuffle,This week,Not tried yet,Been a while' && pl.dis === 0, `four playlist tiles ${pl.titles}`);
   ok(pl.ord, 'row sits between chips and grid');
   ok(pl.snap.startsWith('x'), `row snaps horizontally (${pl.snap})`);
   await shot('12-playlists');
@@ -775,6 +775,92 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await page.evaluate(() => { Date.now = window.__now; location.hash = '#/'; });
   await page.waitForSelector('.pl-row');
 
+  { // cooked log: the button at the end of a recipe, Undo, the two playlists
+  for (const x of (await api_('', 'GET')).recipes) {
+    for (let d = x.last_cooked; d;) d = (await api_('/' + x.id, 'PATCH', { cooked: false, date: d })).last_cooked;
+  }
+  await page.goto('/recipes/');
+  await page.waitForSelector('.grid .card');
+  const tileSub = (id) => page.$eval(`.pl-card[data-pl="${id}"] .card-sub`, (e) => e.textContent);
+  const ready = (await api_('', 'GET')).recipes.filter((x) => x.status === 'ready').length;
+  ok((await tileSub('untried')) === `${ready} recipes` && (await tileSub('awhile')) === 'Nothing yet', `nothing cooked yet: ${await tileSub('untried')}`);
+  await page.click('.pl-card[data-pl="awhile"]');
+  await page.waitForSelector('.playlist.awhile .empty');
+  await page.waitForTimeout(500);
+  await shot('42-awhile-empty');
+  await page.click('[data-act="back"]');
+  await page.waitForSelector('.pl-row');
+  await page.click('.grid .card >> nth=0');
+  await page.waitForSelector('.detail [data-act="cooked"]');
+  const made1 = await page.evaluate(() => location.hash.split('/').pop());
+  const button = () => page.$eval('[data-act="cooked"]', (e) => e.textContent);
+  const line = () => page.$eval('.made-line', (e) => (e.hidden ? '' : e.textContent));
+  const toEnd = async () => { await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await page.waitForTimeout(600); };
+  ok((await button()) === 'Cooked it' && (await line()) === '', 'not made yet');
+  await toEnd();
+  await shot('43-cooked-button');
+  await page.click('[data-act="cooked"]');
+  await page.waitForSelector('[data-act="cooked"][aria-pressed="true"]');
+  await page.waitForTimeout(400);
+  ok((await button()) === 'Cooked todayUndo' && (await line()) === 'Last made today · once', `logged ${await line()}`);
+  ok((await api_('/' + made1, 'GET')).times_cooked === 1, 'saved on the server');
+  await shot('44-cooked-today');
+  await page.click('[data-act="cooked"]');
+  await page.waitForSelector('[data-act="cooked"][aria-pressed="false"]');
+  ok((await api_('/' + made1, 'GET')).times_cooked === 0 && (await line()) === '', 'undo');
+  // made before: three weeks ago, another one long ago, a third twice
+  const day = (ago) => page.evaluate((n) => new Date(Date.now() - n * 864e5).toLocaleDateString('sv'), ago);
+  const others = (await api_('', 'GET')).recipes.filter((x) => x.status === 'ready' && x.id !== made1);
+  const [made2, made3] = [others[0].id, others[1].id];
+  await api_('/' + made1, 'PATCH', { cooked: true, date: await day(21) });
+  for (const ago of [200, 60]) await api_('/' + made2, 'PATCH', { cooked: true, date: await day(ago) });
+  await api_('/' + made3, 'PATCH', { cooked: true, date: await day(120) });
+  await page.goto('/recipes/');
+  await page.waitForSelector('.grid .card');
+  ok((await tileSub('untried')) === `${ready - 3} recipes` && (await tileSub('awhile')) === '2 recipes', `tiles count ${await tileSub('untried')} / ${await tileSub('awhile')}`);
+  ok((await page.$eval(`.grid .card[href="#/r/${made1}"] .card-made`, (e) => e.textContent)) === 'Made 3 weeks ago · 1×', 'the card says when and how often');
+  await page.$eval(`.grid .card[href="#/r/${made1}"]`, (e) => e.scrollIntoView({ block: 'center' }));
+  await page.waitForTimeout(800);
+  await shot('45-library-made');
+  await page.click(`.grid .card[href="#/r/${made1}"]`);
+  await page.waitForSelector('.made-line:not([hidden])');
+  await page.waitForTimeout(700);
+  ok((await line()) === 'Last made 3 weeks ago · once' && (await button()) === 'Cooked it', `the page says it ${await line()}`);
+  await shot('46-made-page');
+  await toEnd();
+  await shot('46b-made-bottom');
+  await page.click('[data-act="back"]');
+  await page.waitForSelector('.pl-row');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.$eval('.pl-row', (e) => { e.scrollLeft = e.scrollWidth; });
+  await page.waitForTimeout(600);
+  await shot('47-playlist-tiles');
+  await page.click('.pl-card[data-pl="awhile"]');
+  await page.waitForSelector('.playlist.awhile .card');
+  await page.waitForTimeout(700);
+  const order = await page.$$eval('.playlist .card', (c) => c.map((x) => x.getAttribute('href').split('/').pop()));
+  ok(order.join() === [made3, made2].join(), `longest ago first, three weeks is too recent ${order}`);
+  await shot('48-awhile');
+  await page.click(`.playlist .card[href="#/r/${made3}"]`);
+  await page.waitForSelector('.detail [data-act="cooked"]');
+  await page.click('[data-act="cooked"]');
+  await page.waitForSelector('[data-act="cooked"][aria-pressed="true"]');
+  await page.click('[data-act="back"]');
+  await page.waitForSelector('.playlist.awhile');
+  await page.waitForTimeout(500);
+  ok((await page.$$('.playlist .card')).length === 1, 'made today: off Been a while');
+  await page.click('[data-act="back"]');
+  await page.waitForSelector('.pl-row');
+  await page.click('.pl-card[data-pl="untried"]');
+  await page.waitForSelector('.playlist.untried .card');
+  await page.waitForTimeout(700);
+  ok((await page.$$('.playlist .card')).length === ready - 3 && !(await page.$(`.playlist .card[href="#/r/${made1}"]`)), 'Not tried yet leaves out what was made');
+  await shot('49-untried');
+  await page.click('[data-act="back"]');
+  await page.waitForSelector('.pl-row');
+
+  }
+
   // ingredient search, pantry staples and "Check this", on two recipes made for it
   const made = async (title, lines, servings, steps) => {
     const id = (await api_('', 'POST', { text: title + ' is a test recipe with enough words to be read by the fake AI', force: true })).id;
@@ -855,7 +941,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   wp.on('pageerror', (e) => errors.push(String(e)));
   await wp.goto('/recipes/');
   await wp.waitForSelector('.grid .card');
-  ok((await wp.$$('.pl-row .pl-card')).length === 2, 'playlist row on the wide screen');
+  ok((await wp.$$('.pl-row .pl-card')).length === 4, 'playlist row on the wide screen');
   await wp.screenshot({ path: path.join(out, '9-wide-library.png') });
   await wp.locator('.card:has(.badge)').first().click();
   await wp.waitForSelector('.dev-panel #dev-run');
