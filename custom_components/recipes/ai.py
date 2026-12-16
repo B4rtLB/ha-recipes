@@ -65,6 +65,12 @@ in that step's text, copied exactly), "group" (the group's name, or null) and "n
 the ingredient's "name"). Leave it out when the step uses only part of it, when the same \
 ingredient is divided over several steps or over bowls, plates or portions, or when unsure. Only when a step uses part, write \
 that part in the text ("add 1 tbsp of the oil").
+- "prep": what can be done before step 1 so nothing has to wait while cooking: cutting and \
+grating, mixing a sauce or marinade, marinating, soaking, taking something out of the fridge, \
+preheating. One short line per job, in the order to do them (long waits first). Only jobs that \
+follow from the ingredient notes and the steps; never invent one. The steps stay complete, so \
+repeating something here is fine. Give "uses" for these lines the same way as for steps. An \
+empty list when there is nothing to prepare.
 - Alternatives: only when the source gives two ways to do the SAME thing (oven or air fryer, \
 stove or slow cooker). The part that differs gets its own step: shared preparation goes in the \
 step before it. Write each way as ONE complete step with its own temperature, time and timer, \
@@ -105,6 +111,7 @@ OUTPUT SHAPE
   "steps": [
     {{"text": "Add the chicken and simmer.", "timers": [{{"seconds": 600, "label": "Simmer"}}], "tip": null, "alt": false, "label": null, "uses": [{{"as": "chicken", "group": null, "name": "chicken thigh"}}]}}
   ],
+  "prep": [{{"text": "Dice the chicken.", "uses": [{{"as": "chicken", "group": null, "name": "chicken thigh"}}]}}],
   "tags": ["<tag from the list>"],
   "source_notes": "string or null (general tips and variations from the source worth keeping)"
 }}
@@ -435,6 +442,17 @@ def normalize(data: dict[str, Any]) -> dict[str, Any]:
         if not step.get("alt") and not following.get("alt"):
             step.pop("label", None)
 
+    jobs = []
+    for job in data.get("prep") or []:
+        if isinstance(job, str):
+            job = {"text": job}
+        if not isinstance(job, dict) or not isinstance(job.get("text"), str) or not job["text"].strip():
+            continue
+        line: dict[str, Any] = {"text": job["text"].strip()[:500]}
+        if uses := edit.clean_uses(job.get("uses")):
+            line["uses"] = uses
+        jobs.append(line)
+
     tags = []
     for tag in data.get("tags") or []:
         tag = str(tag).lstrip("#").strip()
@@ -476,6 +494,7 @@ def normalize(data: dict[str, Any]) -> dict[str, Any]:
         "estimated": bool(data.get("estimated")),
         "ingredient_groups": groups,
         "steps": steps,
+        "prep": jobs[:30],
         "tags": tags,
         "source_notes": data.get("source_notes") or None,
     }

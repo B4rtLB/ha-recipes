@@ -47,6 +47,7 @@ const I = {
   sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>',
   pot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z"/><path d="M2 10h2M20 10h2M9 3.5c0 1.5 1 1.5 1 3M13 3.5c0 1.5 1 1.5 1 3"/></svg>',
   photo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 15l-5-4.5L7 19"/></svg>',
+  ready: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6.5h8M12 12.5h8M12 18.5h8"/></svg>',
   cart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2.5l2.2 10.5a1.5 1.5 0 0 0 1.5 1.2h7.9a1.5 1.5 0 0 0 1.5-1.1L20.5 8H6.3"/><circle cx="10" cy="20" r="1.3"/><circle cx="17" cy="20" r="1.3"/></svg>',
   pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 5H7a3 3 0 0 0-3 3v9"/></svg>',
@@ -65,6 +66,9 @@ const I = {
 };
 
 // ------------------------------------------------------------------ auth (HA OAuth)
+// A screen held sideways (kitchen screen, laptop, iPhone on its side): the recipe page puts the
+// video (without one: the ingredients) in a fixed column on the right. Same query as in app.css.
+const LANDSCAPE = matchMedia("(orientation: landscape) and (min-width: 600px)");
 const ORIGIN = location.origin;
 const CLIENT_ID = ORIGIN + "/";
 const REDIRECT = ORIGIN + "/recipes/";
@@ -212,6 +216,7 @@ const state = {
   current: null,
   ingsDone: new Set(), // crossed-off ingredients and steps, only while this recipe is open
   stepsDone: new Set(),
+  prepDone: new Set(),
   libraryY: 0, // where the library was scrolled to when a recipe was opened
   collections: null, // yours: [{id, name}], null until the list or a recipe is loaded
   listY: {}, // the same for each playlist page, by id
@@ -302,7 +307,7 @@ async function render() {
   return refreshLibrary();
 }
 
-function resetTicks() { state.ingsDone.clear(); state.stepsDone.clear(); }
+function resetTicks() { state.ingsDone.clear(); state.stepsDone.clear(); state.prepDone.clear(); }
 
 // Signed media links differ on every load, so they don't count as a change.
 const listContent = () => JSON.stringify([state.recipes, state.collections]).replace(/authSig=[^"&]+/g, "");
@@ -1049,7 +1054,7 @@ async function renderDetail(id, opts = {}) {
   const shown = () => app.querySelector(".detail")?.dataset.id === id;
   const cached = (state.recipes || []).find((r) => r.id === id);
   if (cached && !app.querySelector(".detail")) {
-    app.innerHTML = `<div class="detail page ${state.shuffle ? "shuffling" : ""}"><div class="hero">${cached.image_url ? `<img class="poster" src="${esc(cached.image_url)}" alt="">` : genArt(cached.title, true)}<div class="fade"></div></div>
+    app.innerHTML = `<div class="detail page ${state.shuffle ? "shuffling" : ""} ${cached.has_video ? "with-video" : ""}" style="--va:0.5625"><div class="hero">${cached.image_url ? `<img class="poster" src="${esc(cached.image_url)}" alt="">` : genArt(cached.title, true)}<div class="fade"></div></div>
       <div class="head"><h1 class="title">${esc(cached.title || "")}</h1></div></div>`;
   }
   let r;
@@ -1327,6 +1332,24 @@ function stepsHTML(r) {
   }).join("")}</ol>`;
 }
 
+// "Get ready first": what to chop, mix or marinate before step 1. Amounts follow like in the steps.
+function openPrepSheet(r) {
+  const factor = r.servings ? store.get("servings." + r.id, r.servings) / r.servings : 1;
+  const texts = stepTexts({ ...r, steps: r.prep }, factor, unitsMode(r));
+  const keys = contentKeys(r.prep.map((p) => p.text));
+  openSheet(`<h3>Get ready first</h3>
+    <ul class="ingredients" id="prep">${r.prep.map((p, i) => `<li class="ing ${state.prepDone.has(keys[i]) ? "done" : ""}" data-prep="${esc(keys[i])}">
+      <span class="check">${I.check}</span><span class="txt">${texts.get(p)}</span></li>`).join("")}</ul>`,
+  (sh) => {
+    $("#prep", sh).onclick = (e) => {
+      const li = e.target.closest("[data-prep]");
+      if (!li) return;
+      li.classList.toggle("done") ? state.prepDone.add(li.dataset.prep) : state.prepDone.delete(li.dataset.prep);
+      navigator.vibrate?.(8);
+    };
+  });
+}
+
 function myTipsHTML(r) {
   return `<div class="notes-box"><b>My tips</b>${r.my_notes ? `<span>${esc(r.my_notes)}</span>` : "<span>Nothing yet.</span>"}
     <button class="add-tip" data-act="tips">${r.my_notes ? "Change my tips" : "Add a tip"}</button></div>`;
@@ -1411,7 +1434,9 @@ function detailHTML(r) {
   const busyPanel = busy ? `<div class="error-panel"><h3 style="display:flex;gap:10px;align-items:center"><span class="spinner"></span>${esc(r.progress || "Waiting in line")}</h3>
       <p>This usually takes 20–60 seconds. You can leave this page.</p></div>` : "";
   const cookOn = store.get("wake", true);
-  return `<div class="detail page ${state.shuffle ? "shuffling" : ""}">
+  const side = r.video_url ? "with-video" : (r.ingredient_groups || []).length ? "with-ings" : "";
+  const m = r.media || {};
+  return `<div class="detail page ${state.shuffle ? "shuffling" : ""} ${side}" style="--va:${m.width && m.height ? (m.width / m.height).toFixed(4) : 0.5625}">
     <div class="nav-bar glass dense" id="navbar"><div class="t">${esc(r.title || "")}</div></div>
     <div class="nav-float">
       <div><button class="icon-btn glass press" data-act="back" aria-label="Back">${I.back}</button></div>
@@ -1434,7 +1459,7 @@ function detailHTML(r) {
     ${errorPanel}${busyPanel}
     ${checkHTML(r)}
     ${photosHTML(r)}
-    ${(r.ingredient_groups || []).length ? `<section class="block">
+    ${(r.ingredient_groups || []).length ? `<section class="block ing-block">
       <div class="block-head"><div class="head-left"><h2>Ingredients</h2>${r.status === "ready" ? `<button class="edit-chip press" data-act="edit">Edit</button>` : ""}</div>
         ${servings ? `<div class="stepper glass"><button class="press" data-serv="-1" aria-label="Fewer servings">${I.minus}</button>
           <span id="serv">${wanted} serving${wanted === 1 ? "" : "s"}</span>
@@ -1447,6 +1472,7 @@ function detailHTML(r) {
     </section>` : ""}
     ${(r.steps || []).length ? `<section class="block">
       <div class="block-head"><h2>Steps</h2></div>
+      ${(r.prep || []).length ? `<button class="cook-toggle glass press" data-act="prep">${I.ready}<span>Get ready first</span></button>` : ""}
       ${stepsHTML(r)}
       <button class="cook-toggle glass press ${cookOn ? "on" : ""}" data-act="wake">${I.sun}<span>${cookOn ? "Screen stays on while cooking" : "Keep screen on while cooking"}</span></button>
       ${r.status === "ready" ? myTipsHTML(r) : ""}
@@ -1454,6 +1480,7 @@ function detailHTML(r) {
       ${r.tags && r.tags.length ? `<div class="tags">${r.tags.map((t) => `<button class="tag press" data-tag="${esc(t)}">#${esc(tagLabel(t))}</button>`).join("")}</div>` : ""}
     </section>` : ""}
     ${r.status === "ready" ? cookedHTML(r) : ""}
+    ${r.video_url && (r.ingredient_groups || []).length ? `<button class="jump-ings chip glass dense press" data-act="jump">Ingredients</button>` : ""}
   </div>`;
 }
 
@@ -1501,6 +1528,7 @@ function bindDetail(r) {
     window.scrollTo(0, 0);
   });
   $('[data-act="shop"]')?.addEventListener("click", () => openShoppingSheet(r));
+  $('[data-act="prep"]')?.addEventListener("click", () => openPrepSheet(r));
   $$('[data-act="edit"]').forEach((b) => b.onclick = () => editRecipe(r));
   $('[data-act="check-ok"]')?.addEventListener("click", () => dismissCheck(r));
   $('[data-act="tips"]')?.addEventListener("click", () => openTipsSheet(r));
@@ -1508,7 +1536,13 @@ function bindDetail(r) {
 
   // compact nav bar after the title scrolls away
   const navbar = $("#navbar"), title = $("#title");
-  const onScroll = () => navbar.classList.toggle("show", title.getBoundingClientRect().bottom < 60);
+  // landscape: once the ingredients are above the screen, a button brings them back
+  const jump = $(".jump-ings"), ingBlock = $(".ing-block");
+  jump?.addEventListener("click", () => window.scrollBy({ top: ingBlock.getBoundingClientRect().top - 40, behavior: "smooth" }));
+  const onScroll = () => {
+    navbar.classList.toggle("show", title.getBoundingClientRect().bottom < 60);
+    jump?.classList.toggle("show", ingBlock.getBoundingClientRect().bottom < 80);
+  };
   window.addEventListener("scroll", onScroll, { passive: true });
   detailCleanup.push(() => window.removeEventListener("scroll", onScroll));
 
@@ -1767,6 +1801,16 @@ function setupVideo() {
   window.addEventListener("resize", onResize);
   detailCleanup.push(() => { clearTimeout(idle); window.removeEventListener("scroll", onScroll); window.removeEventListener("resize", onResize); });
   full.onclick = (e) => { e.stopPropagation(); isTall() ? collapse() : expand(); };
+  // Turned sideways the video has its own column: leave full screen.
+  const onShape = () => {
+    if (!LANDSCAPE.matches) return;
+    hero.classList.remove("tall", "pulling");
+    hero.style.height = "";
+    full.innerHTML = I.expand;
+    full.setAttribute("aria-label", "Full screen");
+  };
+  LANDSCAPE.addEventListener("change", onShape);
+  detailCleanup.push(() => LANDSCAPE.removeEventListener("change", onShape));
 
   // Pull down at the very top: the video stretches with your finger; let go
   // far enough and it continues to full screen (or back when already full).
@@ -1776,7 +1820,7 @@ function setupVideo() {
   const hideHint = () => { hint.style.opacity = 0; hint.classList.remove("ready"); delete hint.dataset.buzzed; };
   const onStart = (e) => {
     touching = true;
-    startY = e.touches.length === 1 && !ScrollLock.on && window.scrollY <= 0 && !e.target.closest(".scrub, .sheet, .dev-panel") ? e.touches[0].clientY : null;
+    startY = e.touches.length === 1 && !LANDSCAPE.matches && !ScrollLock.on && window.scrollY <= 0 && !e.target.closest(".scrub, .sheet, .dev-panel") ? e.touches[0].clientY : null;
     pull = 0;
   };
   const onMove = (e) => {
@@ -2300,6 +2344,7 @@ const Dev = {
       ["Ingredients", (x.ingredient_groups || []).map((g) => (g.name ? `<b>${esc(g.name)}</b>` : "") +
         g.items.map((it) => `<div>${esc(ingredientText(it, 1))}${it.original ? ` <small>(${esc(it.original)})</small>` : ""}</div>`).join("")).join("")],
       ["Steps", stepBlocks(x).map((b, i) => b.map((st, j) => `<div>${i + 1}${b.length > 1 ? "ABCDEFGH"[j % 8] : ""}. ${st.label ? `<b>${esc(st.label)}</b> ` : ""}${esc(st.text)}${(st.timers || []).map((t) => ` <small>[${esc(secondsLabel(t.seconds))}]</small>`).join("")}${st.tip ? ` <small>Tip: ${esc(st.tip)}</small>` : ""}</div>`).join("")).join("")],
+      ["Get ready", (x.prep || []).map((p) => `<div>${esc(p.text)}</div>`).join("")],
       ["Tips", esc(x.source_notes || "")],
     ];
   },

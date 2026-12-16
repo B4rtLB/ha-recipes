@@ -41,5 +41,7 @@ class FakeAI(AITaskEntity):
           "steps": [{"text": "Fry the chicken for 5 minutes until golden.", "timers": [{"seconds": 300, "label": "Fry chicken"}]},
                     {"text": "Add the sauce and simmer 10-15 minutes.", "timers": []},
                     {"text": "Serve with rice."}],
+          "prep": [{"text": "Cut the chicken thighs into pieces.", "uses": [{"as": "chicken thighs", "group": None, "name": "chicken thighs"}]},
+                   {"text": "Finely chop the garlic."}],
           "tags": ["Main", "Chicken", "#Asian", "Bogus"], "source_notes": None}
         return GenDataTaskResult(conversation_id=str(uuid.uuid4()), data="```json\n" + json.dumps(data) + "\n```")

@@ -23,7 +23,7 @@ from .const import TAG_GROUPS
 CONTENT_KEYS = ("title", "servings", "ingredient_groups", "steps", "source_notes")
 SNAPSHOT_KEYS = (
     "title", "description", "servings", "servings_text", "prep_min", "cook_min", "total_min",
-    "estimated", "tags", "ingredient_groups", "steps", "source_notes",
+    "estimated", "tags", "ingredient_groups", "steps", "source_notes", "prep",
 )
 
 MAX_GROUPS = 40

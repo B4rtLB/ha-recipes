@@ -1028,6 +1028,100 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await wp.waitForTimeout(600);
   await wp.screenshot({ path: path.join(out, '11-wide-sheet.png') });
 
+  // landscape: recipe left, video right; without a video the ingredients are on the right
+  const videoHash = await wp.evaluate(() => location.hash);
+  await wp.keyboard.press('Escape');
+  const box = (p, sel) => p.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) }; });
+  const plain = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', baseURL: BASE });
+  await plain.addInitScript((r) => { localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })); localStorage.setItem('recipes.dev', 'false'); }, refresh);
+  const lp = await plain.newPage();
+  lp.on('pageerror', (e) => errors.push(String(e)));
+  await lp.goto('/recipes/');
+  await lp.waitForSelector('.grid .card');
+  // read the video recipe again with the classic fake AI, so it has a "Get ready first" list
+  await lp.evaluate(async (id) => {
+    const t = JSON.parse(localStorage.getItem('recipes.auth')).access, headers = { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' };
+    await fetch(`/api/recipes/${id}/retry`, { method: 'POST', headers });
+    for (let i = 0; i < 60; i++) {
+      await new Promise((ok) => setTimeout(ok, 1000));
+      const r = await (await fetch('/api/recipes/' + id, { headers })).json();
+      if (r.status === 'ready' && (r.prep || []).length) return;
+    }
+  }, videoHash.split('/').pop());
+  await lp.goto('/recipes/' + videoHash);
+  await lp.waitForSelector('#vid');
+  await lp.waitForTimeout(900);
+  let hero = await box(lp, '#hero'), head = await box(lp, '.detail > .head'), more = await box(lp, '[data-act="more"]');
+  ok(hero.r === 1280 && hero.t === 0 && hero.h === 800 && head.r <= hero.l && more.r <= hero.l, `video fills the right side, recipe and buttons left ${JSON.stringify({ hero, head, more })}`);
+  ok(await lp.$eval('#full', (b) => getComputedStyle(b).display) === 'none', 'no full screen button in landscape');
+  await lp.screenshot({ path: path.join(out, '50-landscape.png') });
+  await lp.mouse.click(hero.l + hero.w / 2, 300);
+  await lp.waitForTimeout(600);
+  await lp.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await lp.waitForTimeout(600);
+  hero = await box(lp, '#hero');
+  ok(hero.t === 0 && hero.h === 800 && await lp.$eval('#vid', (v) => !v.paused), 'video stays in view and keeps playing while reading on');
+  await lp.screenshot({ path: path.join(out, '51-landscape-scrolled.png') });
+  await lp.click('.jump-ings.show');
+  await lp.waitForTimeout(900);
+  ok((await box(lp, '.ing-block')).t >= 0 && (await box(lp, '.ing-block')).t < 120, 'Ingredients button jumps back up');
+
+  // Get ready first: a pop-up with ticks, above step 1, amounts follow the servings
+  await lp.click('[data-act="prep"]');
+  await lp.waitForTimeout(700);
+  ok((await lp.$$('#prep .ing')).length === 2, 'get ready list opens');
+  ok(/chicken thighs \(500 g\)/.test(await lp.textContent('#prep')), 'get ready shows the amount');
+  await lp.click('#prep .ing');
+  await lp.screenshot({ path: path.join(out, '52-get-ready.png') });
+  await lp.mouse.click(20, 400);
+  await lp.waitForTimeout(500);
+  await lp.click('[data-act="prep"]');
+  await lp.waitForTimeout(700);
+  ok((await lp.$$('#prep .ing.done')).length === 1, 'get ready ticks are kept while the recipe is open');
+  await lp.mouse.click(20, 400);
+  await lp.waitForTimeout(500);
+
+  // turned upright again: the ordinary page
+  await lp.setViewportSize({ width: 800, height: 1100 });
+  await lp.evaluate(() => window.scrollTo(0, 0));
+  await lp.waitForTimeout(500);
+  hero = await box(lp, '#hero');
+  ok(hero.l === 0 && hero.w === 800, `portrait: video on top again ${JSON.stringify(hero)}`);
+
+  // iPhone on its side
+  await lp.setViewportSize({ width: 852, height: 393 });
+  await lp.waitForTimeout(500);
+  hero = await box(lp, '#hero');
+  ok(hero.r === 852 && hero.h === 393 && hero.w >= 220 && hero.w < 400, `phone sideways ${JSON.stringify(hero)}`);
+  await lp.screenshot({ path: path.join(out, '53-phone-landscape.png') });
+
+  // without a video
+  await lp.setViewportSize({ width: 1280, height: 800 });
+  await lp.goto('/recipes/');
+  await lp.waitForSelector('.grid .card');
+  await lp.locator('.card:not(:has(.badge))').filter({ hasText: 'Test Dish' }).first().click();
+  await lp.waitForSelector('.detail.with-ings .ing-block');
+  await lp.waitForTimeout(900);
+  const col = await box(lp, '.ing-block'), steps = await box(lp, 'ol.steps');
+  ok(col.r === 1280 && col.t === 0 && col.h === 800 && steps.r <= col.l, `no video: ingredients on the right ${JSON.stringify({ col, steps })}`);
+  await lp.screenshot({ path: path.join(out, '54-landscape-no-video.png') });
+
+  // a shuffle session in landscape: same two columns, arrow keys go on
+  await lp.goto('/recipes/');
+  await lp.waitForSelector('.grid .card');
+  await lp.locator('.pl-row .pl-card').first().click();
+  await lp.waitForSelector('.detail.shuffling .title');
+  for (let i = 0; i < 3; i++) {
+    await lp.waitForTimeout(900);
+    const at = await lp.evaluate(() => {
+      const side = document.querySelector('.detail.with-video .hero, .detail.with-ings .ing-block'), head = document.querySelector('.detail > .head');
+      return side && [Math.round(side.getBoundingClientRect().right), Math.round(side.getBoundingClientRect().height), head.getBoundingClientRect().right <= side.getBoundingClientRect().left + 1];
+    });
+    ok(at && at[0] === 1280 && at[1] === 800 && at[2], `shuffle in landscape keeps the columns ${at}`);
+    if (i === 0) await lp.screenshot({ path: path.join(out, '55-landscape-shuffle.png') });
+    await lp.keyboard.press('ArrowRight');
+  }
+
   ok(errors.length === 0, `no page errors ${errors}`);
   await browser.close();
   console.log('Screenshots in', out);

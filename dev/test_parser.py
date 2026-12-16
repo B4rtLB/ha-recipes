@@ -336,6 +336,22 @@ def check_cases():
     yield "a new problem brings it back", texts(r), ["No amount for tofu", "No number of servings"]
 
 
+def prep_cases():
+    from custom_components.recipes import ai  # noqa: PLC0415
+
+    got = ai.normalize({"prep": [
+        "Chop the onion.",
+        {"text": " Mix the sauce ", "uses": [{"as": "sauce", "name": "soy sauce"}, {"as": "x"}]},
+        {"text": ""}, 5,
+    ]})["prep"]
+    assert got == [
+        {"text": "Chop the onion."},
+        {"text": "Mix the sauce", "uses": [{"as": "sauce", "group": None, "name": "soy sauce"}]},
+    ], got
+    assert ai.normalize({})["prep"] == []
+    print("get ready first: ok")
+
+
 def main():
     update = "--update" in sys.argv
     failed = total = 0
@@ -356,6 +372,7 @@ def main():
         if update:
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     amount_cases()
+    prep_cases()
     for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *collection_cases()]:
         total += 1
         if got != want:
