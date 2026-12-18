@@ -286,7 +286,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await call('/' + sweet.id, 'PATCH', { tags: ['Dessert'] });
   await reload();
   const total = await poolSize();
-  ok(total === all.filter((r) => r.id !== sweet.id && (!r.tags.some((t) => ['Snack', 'Dessert', 'Baking', 'Sauce'].includes(t)) || r.tags.some((t) => ['Main', 'Breakfast', 'Lunch'].includes(t)))).length, `meals only ${total} of ${all.length}`);
+  ok(total === all.filter((r) => r.id !== sweet.id && (!r.tags.some((t) => ['Starter', 'Snack', 'Dessert', 'Baking', 'Sauce'].includes(t)) || r.tags.some((t) => ['Main', 'Breakfast', 'Lunch'].includes(t)))).length, `meals only ${total} of ${all.length}`);
   await page.click('[data-pl="shuffle"]');
   await page.waitForSelector('.detail.shuffling .rating');
   const shownIds = new Set();

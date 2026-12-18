@@ -323,7 +323,7 @@ async function refreshLibrary() {
 // ------------------------------------------------------------------ library
 // Same groups (and order) as the backend's TAG_GROUPS.
 const TAG_GROUPS = [
-  ["Course", ["Main", "Breakfast", "Lunch", "Snack", "Dessert", "Baking", "Sauce"]],
+  ["Course", ["Main", "Starter", "Breakfast", "Lunch", "Snack", "Dessert", "Baking", "Sauce"]],
   ["Protein", ["Chicken", "Beef", "Pork", "Fish", "Seafood", "Vegetarian"]],
   ["Cuisine", ["Indian", "Somali", "Asian", "MiddleEastern", "Mexican", "Mediterranean", "Dutch"]],
   ["Extra", ["Quick", "MealPrep", "Video"]],
@@ -684,7 +684,7 @@ const HISTORY = 5; // how many recipes you can go back
 const UNDO_MS = 6000;
 
 // Without a course filter Shuffle answers "what shall we eat?": recipes that are
-// only a snack, dessert, baking or sauce stay out. No course tag counts as a meal.
+// only a starter, snack, dessert, baking or sauce stay out. No course tag counts as a meal.
 const COURSES = TAG_GROUPS[0][1];
 const MEAL_COURSES = ["Main", "Breakfast", "Lunch"];
 function isMeal(r) {
@@ -1227,9 +1227,9 @@ function metricAmount(it, factor) {
 // The amount behind an ingredient named in a step ("hoisin sauce (4 tbsp)"). The read says which
 // words stand for which ingredient; the amount comes from the list, so servings and units apply.
 // Anything doubtful shows nothing. Same rules as step_texts in pdf.py.
-const PART_BEFORE = /(?:\b(?:half|rest|remaining|remainder|some|part|quarter|third)(?:\s+of)?(?:\s+the)?|\d\s*(?:g|kg|ml|l|tsp|tbsp)?(?:\s+of)?(?:\s+the)?)\s*$/i;
+const PART_BEFORE = /(?:\b(?:half|rest|remaining|remainder|some|part|quarter|third|helft|overige|resterende|deel|kwart|derde|beetje|wat)(?:\s+(?:of|van))?(?:\s+(?:the|de|het))?|\d\s*(?:g|kg|ml|l|tsp|tbsp|el|tl)?(?:\s+(?:of|van))?(?:\s+(?:the|de|het))?)\s*$/i;
 // "into each bowl": the listed total is not what goes into one
-const PER_PORTION = /\b(?:each|every|per|divide\w*)\b(?:\s+[\w-]+){0,2}?\s+(?:bowls?|plates?|servings?|persons?|portions?|glass(?:es)?)\b|\bdivid(?:e|ed|ing)\b/i;
+const PER_PORTION = /\b(?:each|every|per|divide\w*|elke?|iedere?)\b(?:\s+[\w-]+){0,2}?\s+(?:bowls?|plates?|servings?|persons?|portions?|glass(?:es)?|kom(?:men|metjes?)?|bord(?:en|jes?)?|glaz(?:en)|glas|porties?|personen)\b|\bdivid(?:e|ed|ing)\b|\bverde(?:el|eld|len)\b/i;
 const sentenceAt = (text, at) => {
   const start = Math.max(...[". ", "! ", "? "].map((m) => text.lastIndexOf(m, at) + 1), 0);
   const stop = text.slice(at).search(/[.!?](?:\s|$)/);

@@ -28,8 +28,10 @@ EXTRACTION_MODES = {
 }
 DEFAULT_EXTRACTION_MODE = EXTRACTION_CLASSIC
 
-DEFAULT_LANGUAGE = "en"
-LANGUAGES = {"en": "English", "nl": "Dutch (Nederlands)"}
+# "source": a recipe stays in the language it was written in (no translation).
+LANGUAGE_SOURCE = "source"
+DEFAULT_LANGUAGE = LANGUAGE_SOURCE
+LANGUAGES = {LANGUAGE_SOURCE: "Same as the recipe (no translation)", "en": "English", "nl": "Dutch (Nederlands)"}
 
 URL_APP = "/recipes"
 URL_STATIC = "/recipes/static"
@@ -46,7 +48,7 @@ STATUS_ERROR = "error"
 
 # Same tag groups as the original "Save Recipes" shortcut.
 TAG_GROUPS: dict[str, list[str]] = {
-    "Course": ["Main", "Breakfast", "Lunch", "Snack", "Dessert", "Baking", "Sauce"],
+    "Course": ["Main", "Starter", "Breakfast", "Lunch", "Snack", "Dessert", "Baking", "Sauce"],
     "Protein": ["Chicken", "Beef", "Pork", "Fish", "Seafood", "Vegetarian"],
     "Cuisine": ["Indian", "Somali", "Asian", "MiddleEastern", "Mexican", "Mediterranean", "Dutch"],
     "Extra": ["Quick", "MealPrep"],

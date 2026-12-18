@@ -3,6 +3,8 @@
 Pure Python (tested in dev/test_parser.py). Nothing is stored for the flag itself, it is
 worked out when the recipe is shown, so it covers old recipes too. "It's fine" stores what
 was flagged then (``recipe["check_ok"]``); only a new problem brings the flag back.
+``recipe["source_check"]`` is what the reading of a JSON-LD page still had different from
+the page after a second try (faithful.py); it shows as "Differs from the source".
 """
 
 from __future__ import annotations
@@ -68,18 +70,26 @@ def problems(recipe: dict[str, Any], staples: list[str]) -> list[tuple[str, str]
         out.append(("steps", "No steps"))
     if not recipe.get("servings") and not recipe.get("servings_text"):
         out.append(("servings", "No number of servings"))
+    differs = [str(text) for text in recipe.get("source_check") or [] if text]
+    if differs:
+        out += [(f"source:{text.lower()}", "") for text in differs]
+        out.append(("source", "Differs from the source: " + "; ".join(differs[:3]) + (f" and {len(differs) - 3} more" if len(differs) > 3 else "")))
     return out
+
+
+# One line that sums up several problems; "It's fine" remembers the problems themselves.
+_SUMMARY = ("amounts", "source")
 
 
 def open_problems(recipe: dict[str, Any], staples: list[str]) -> list[str]:
     """The texts to show; empty when there is nothing new since "It's fine"."""
     found = problems(recipe, staples)
     seen = set(recipe.get("check_ok") or [])
-    if all(key in seen for key, _ in found if key != "amounts"):
+    if all(key in seen for key, _ in found if key not in _SUMMARY):
         return []
     return [text for _, text in found if text]
 
 
 def dismiss(recipe: dict[str, Any], staples: list[str]) -> None:
     """Remember that what is flagged now is fine."""
-    recipe["check_ok"] = [key for key, _ in problems(recipe, staples) if key != "amounts"]
+    recipe["check_ok"] = [key for key, _ in problems(recipe, staples) if key not in _SUMMARY]

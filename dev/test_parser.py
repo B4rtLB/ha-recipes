@@ -1,7 +1,8 @@
 """Golden tests for the deterministic part of reading a recipe (no Home Assistant needed).
 
 Covers dev/golden/*.json: ingredient parsing and metric conversion, step text and timers,
-the preprocessing of captions / transcripts / web text, and the JSON-LD shortcut.
+the preprocessing of captions / transcripts / web text, the JSON-LD shortcut, and the check of
+a reading against its page (faithful.py).
 Also small checks of the other pure modules (edit.py, pdf.py, week.py).
 
     .venv/bin/python test_parser.py            # check
@@ -63,7 +64,28 @@ def run(kind, case):
         from custom_components.recipes import sources  # noqa: PLC0415
 
         return sources.html_to_text(value).split("\n")
+    if kind == "faithful":
+        return faithful_case(value)
     raise SystemExit(f"unknown kind {kind}")
+
+
+def faithful_case(case):
+    """A page with JSON-LD (as the phone sends it) and readings of it, held against the page (faithful.py)."""
+    sys.path.insert(0, str(ROOT.parent.parent))
+    from custom_components.recipes import ai, faithful, sources  # noqa: PLC0415
+
+    content = sources.content_from_html(case["html"], case["url"])
+    ref = faithful.reference(sources.jsonld_to_data(content.jsonld))
+    text = "\n\n".join(filter(None, [content.text, content.page_text]))
+    readings = {}
+    for name, reading in case["readings"].items():
+        fields = faithful.anchor(ai.normalize(reading), ref)
+        found = faithful.review(fields, ref, text, same_language=not name.startswith("translated"))
+        readings[name] = {
+            "problems": found.problems, "hints": found.hints,
+            "times": [fields["prep_min"], fields["cook_min"], fields["total_min"], fields["estimated"]],
+        }
+    return {"page_text": (content.page_text or "").split("\n"), "readings": readings}
 
 
 def pure_package(name):
@@ -110,6 +132,9 @@ def edit_cases():
 
     recipe = {"title": "A", "servings": 4, "steps": [{"text": "Fry the tofu until crisp.", "timers": []}], "ingredient_groups": []}
     yield "nothing changed is no edit", "edited" in edit.mark_edit(recipe, {"title": "A"}, "t1"), False
+    yield "editing the steps ends 'differs from the source'", \
+        [edit.mark_edit(recipe, {"steps": [{"text": "Fry.", "timers": []}]}, "t1").get("source_check"),
+         "source_check" in edit.mark_edit(recipe, {"title": "B"}, "t1")], [[], False]
     yield "your tips are no edit", "edited" in edit.mark_edit(recipe, {"my_notes": "x"}, "t1"), False
     changes = edit.mark_edit(recipe, {"steps": [{"text": "Fry the tofu until very crisp.", "timers": [], "tip": "Press it"}]}, "t1")
     yield "first edit keeps the original", [changes["edited"], changes["versions"]["original"]["steps"]], ["t1", recipe["steps"]]
@@ -163,6 +188,10 @@ def amount_cases() -> None:
     for unsure in ("Add half of the oil.", "Add the remaining oil.", "Add 1 tbsp of the oil.", "Add the boiled water.", "Put the oil into each deep bowl.",
                    "Divide the oil over the plates."):
         assert texts([{"text": unsure, "uses": [use("oil", "oil")]}]) == [unsure], unsure
+    for unsure in ("Meng de rest van de oil met de azijn.", "Besprenkel met de helft van de oil.", "Giet er 1 el oil bij.",
+                   "Verdeel de oil over de borden.", "Doe wat oil in elke kom."):
+        assert texts([{"text": unsure, "uses": [use("oil", "oil")]}]) == [unsure], unsure
+    assert texts([{"text": "Giet de oil erbij.", "uses": [use("oil", "oil")]}]) == ["Giet de oil (2 tbsp) erbij."]
     twice = [{"text": "Heat the oil.", "uses": [use("oil", "oil")]}, {"text": "Add oil.", "uses": [use("oil", "oil")]}]
     assert texts(twice) == ["Heat the oil.", "Add oil."]
     either = [dict(twice[0]), dict(twice[1], alt=True)]
@@ -190,6 +219,10 @@ def read_cases():
     prompts = [prompt, ai.build_lean_prompt("x", "en"), ai.build_tags_prompt({}, "en")]
     yield "no example tags for the model to copy", [bool(re.search(r'"tags": \["[A-Z]', p)) for p in prompts], [False] * 3
     yield "the prompt asks for them", [w in prompt for w in ('"tip"', '"alt"', '"label"', "{{")], [True, True, True, False]
+    own = ai.build_prompt("x", "source")
+    yield "the recipe's own language: no translating", ["never translate" in own, "translate if" in own, "Starter" in own], [True, False, True]
+    yield "a language setting still translates", ["Write all text in Dutch" in ai.build_prompt("x", "nl"), "never translate" in prompt], [True, False]
+    yield "the short prompts too", ["the language of the recipe" in p for p in (ai.build_lean_prompt("x", "source"), ai.build_tags_prompt({}, "source"))], [True, True]
 
 
 def week_cases():
@@ -326,6 +359,13 @@ def check_cases():
     yield "no ingredients", texts(recipe()), ["No ingredients"]
     yield "not while it is being read", texts({"status": "processing"}), []
     yield "your own staples need no amount", texts(recipe(item("soy sauce")), ["soy sauce"]), []
+
+    differs = recipe(item("rice", 1, "cup"), source_check=["Missing: 2 eggs", "Time missing: 25 min in “Bake”"])
+    yield "differs from the source", texts(differs), ["Differs from the source: Missing: 2 eggs; Time missing: 25 min in “Bake”"]
+    check.dismiss(differs, [])
+    yield "it's fine for that too", texts(differs), []
+    differs["source_check"].append("Amount changed: 200 g tofu became 100 g")
+    yield "a new difference brings it back", len(texts(differs)), 1
 
     r = recipe(item("rice"), servings=None)
     check.dismiss(r, [])

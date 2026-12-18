@@ -143,6 +143,9 @@ class SourceContent:
     title: str | None = None
     canonical_url: str | None = None
     jsonld: dict[str, Any] | None = None
+    # The readable page next to its JSON-LD: the JSON-LD can be incomplete (steps split per
+    # sentence without the amounts in them, no prep/oven/waiting times, no tips, no groups).
+    page_text: str | None = None
 
 
 async def fetch_html(
@@ -329,7 +332,7 @@ def meta_content(html: str, *names: str) -> str | None:
 
 # Where the recipe card of the common recipe plugins starts (everything before it is the blog post).
 _CARD_START = re.compile(
-    r"""<[a-z0-9]+[^>]*(?:class|id)=["'][^"']*(?:wprm-recipe-container|tasty-recipes|mv-create-wrapper|recipe-card|"""
+    r"""<[a-z0-9]+[^>]*\s(?:class|id)=["'][^"']*(?:wprm-recipe-container|tasty-recipes|mv-create-wrapper|recipe-card|"""
     r"""easyrecipe|jetpack-recipe|recipe-callout|innerrecipe)[^"']*["']""",
     re.IGNORECASE,
 )
@@ -345,7 +348,8 @@ _NOISE_LINE = re.compile(
 # Below these the page is comments, related posts and the footer.
 _TAIL = re.compile(
     r"^(?:\d+ comments?|comments?|leave a (?:comment|reply)|related (?:recipes|posts)|you (?:may|might) also (?:like|love)|"
-    r"more (?:recipes|from)|recommended|popular (?:recipes|posts)|about (?:me|the author)|subscribe to)\b",
+    r"more (?:recipes|from)|recommended|popular (?:recipes|posts)|about (?:me|the author)|subscribe to|"
+    r"\d+ reacties?|reacties?|gerelateerde recepten|meer recepten|bekijk ook|lees ook)\b",
     re.IGNORECASE,
 )
 
@@ -389,6 +393,19 @@ def html_to_text(html: str, limit: int = 12000) -> str:
     return "\n".join(lines)[:limit]
 
 
+# The page text next to JSON-LD is a second opinion, not the main source: kept shorter.
+PAGE_NEXT_TO_JSONLD = 8000
+
+
+def page_block(text: str) -> str:
+    """The material block for the readable page next to its JSON-LD ("" when there is none)."""
+    return (
+        "WEB PAGE TEXT (the same page as the JSON-LD; it can have amounts, times and tips the JSON-LD lacks):\n" + text
+        if text.strip()
+        else ""
+    )
+
+
 async def fetch_web(session: aiohttp.ClientSession, url: str) -> SourceContent:
     """Fetch a regular recipe web page."""
     final_url, html = await fetch_html(session, url)
@@ -420,6 +437,7 @@ def content_from_html(
         content.text = "SCHEMA.ORG RECIPE (JSON-LD):\n" + compact_jsonld(recipe)
         content.image_url = jsonld_image(recipe) or content.image_url
         content.title = recipe.get("name") or content.title
+        content.page_text = page_block(html_to_text(html, PAGE_NEXT_TO_JSONLD)) or None
     else:
         content.text = "WEB PAGE TEXT:\n" + (f"Title: {content.title}\n" if content.title else "") + html_to_text(html)
     if content.image_url:

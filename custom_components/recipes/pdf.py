@@ -368,16 +368,18 @@ def scale_original(text: str, factor: float) -> str:
 
 
 _PART_BEFORE = re.compile(
-    r"(?:\b(?:half|rest|remaining|remainder|some|part|quarter|third)(?:\s+of)?(?:\s+the)?"
-    r"|\d\s*(?:g|kg|ml|l|tsp|tbsp)?(?:\s+of)?(?:\s+the)?)\s*$",
+    r"(?:\b(?:half|rest|remaining|remainder|some|part|quarter|third|helft|overige|resterende|deel|kwart|derde|beetje|wat)"
+    r"(?:\s+(?:of|van))?(?:\s+(?:the|de|het))?"
+    r"|\d\s*(?:g|kg|ml|l|tsp|tbsp|el|tl)?(?:\s+(?:of|van))?(?:\s+(?:the|de|het))?)\s*$",
     re.IGNORECASE,
 )
 
 
 # "into each bowl": the listed total is not what goes into one
 _PER_PORTION = re.compile(
-    r"\b(?:each|every|per|divide\w*)\b(?:\s+[\w-]+){0,2}?\s+(?:bowls?|plates?|servings?|persons?|portions?|glass(?:es)?)\b"
-    r"|\bdivid(?:e|ed|ing)\b",
+    r"\b(?:each|every|per|divide\w*|elke?|iedere?)\b(?:\s+[\w-]+){0,2}?\s+"
+    r"(?:bowls?|plates?|servings?|persons?|portions?|glass(?:es)?|kom(?:men|metjes?)?|bord(?:en|jes?)?|glaz(?:en)|glas|porties?|personen)\b"
+    r"|\bdivid(?:e|ed|ing)\b|\bverde(?:el|eld|len)\b",
     re.IGNORECASE,
 )
 

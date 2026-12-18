@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from . import edit, parser
-from .const import LANGUAGES, TAG_GROUPS
+from .const import LANGUAGE_SOURCE, LANGUAGES, TAG_GROUPS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,8 +25,12 @@ CRITICAL RULES
 - Use only the source. Never add or invent ingredients or steps. Caption and transcript \
 together: amounts in the caption win, the transcript fills the gaps. "RECIPE TEXT" is the \
 user's own note: it wins on amounts, the caption fills in missing steps.
-- Write all text in {language}; translate if the source is in another language. Natural \
-and concise.
+- JSON-LD and WEB PAGE TEXT of the same page: the JSON-LD's ingredient list is the list. Its \
+steps can be cut into single sentences with the amounts left out ("add the stock" where the page \
+says "add 100 ml of the stock"); the page text wins on amounts in steps, times and tips.
+- The ingredient list: every ingredient of the source with its amount, none dropped, merged or \
+changed. An ingredient that only the steps mention may be added (amount from the steps, else null).
+- {language_rule}
 - Metric only: convert cups, oz, lb, fl oz, inches and °F to g, kg, ml, l, cm and °C. Cups \
 of flour, sugar, rice and similar dry goods become grams when you are confident, otherwise ml. \
 Keep tsp and tbsp as they are (Dutch "tl" = tsp, \
@@ -36,7 +40,9 @@ wrote them ("7 oz", "1 1/2 cups"), nothing else. Otherwise null. The app can swi
 metric and these original amounts.
 - "qty" is a number (1/2 -> 0.5); "qty_max" only for ranges ("2-3 cloves" -> qty 2, qty_max \
 3); null when there is no amount. "unit" is short and lowercase (g, kg, ml, l, tsp, tbsp, \
-clove, pinch, can, bunch, slice...) or null for countable items ("2 eggs" -> qty 2, unit null).
+clove, pinch, can, bunch, slice...) or null for countable items ("2 eggs" -> qty 2, unit null). \
+These unit words stay as they are in every language (Dutch "el" = tbsp, "tl" = tsp, "teen \
+knoflook" = clove). "clove" is only for garlic: whole spices such as kruidnagels are counted, unit null.
 - "name" is only the thing you buy ("spring onion"). Preparation, "optional", "to serve" and \
 swaps the source offers ("or tofu") go in "note".
 - Groups: one group per component of the dish (sauce, salad, marinade, topping), following the \
@@ -49,9 +55,9 @@ happens in one pan or appliance until you leave it, assembling and serving. Cutt
 grating belong to the step that uses the result, unless it must happen earlier. Start a new \
 step when the pan, bowl or appliance changes, or after a wait during which you do something \
 else; preheating is its own step. A step is 1-3 sentences. Most home recipes fit in 5-9 \
-steps; use more only when there are really more stages. Keep the source's order, details and \
-amounts; times and temperatures stay in the step text. Don't repeat the ingredient list \
-inside steps.
+steps; use more only when there are really more stages. Keep the source's order, details and amounts. Every time and temperature of the source stays \
+in the step text, also when the step gets a timer ("simmer 35 min" keeps "35 min"). Don't \
+repeat the ingredient list inside steps.
 - "tip": anything in the source that helps with that one step but is not an action everyone \
 takes: advice ("don't crowd the pan"), an optional extra ("add pickled greens here if you \
 have them": it goes in the tip, not in the step text), how to tell it is ready, "serve at once". One short sentence, else null. Never \
@@ -81,16 +87,19 @@ other steps: "alt": false, "label": null.
 - Timers: for every explicit waiting or cooking time in a step (bake 25 min, simmer 10-15 \
 minutes, marinate overnight = 8 h) add a timer in seconds (range: lower bound) with a 1-3 \
 word label ("Simmer sauce"). None for vague times ("until golden").
-- Times and servings: use the source. If missing, estimate prep/cook/total minutes and \
-servings from cues (oven time, pan size, "serves 4") and set "estimated": true. Estimates \
-never justify inventing ingredients or steps.
+- Times and servings: use the source. Prep is the work, cook the time on the stove or in the \
+oven, total everything including waiting ("20 min prep, 45 min in the oven, 1 h resting" = \
+prep 20, cook 45, total 125; JSON-LD totalTime is the total). Estimate only what the source \
+doesn't give, from cues (oven time, pan size, "serves 4"), and then set "estimated": true. \
+Estimates never justify inventing ingredients or steps.
 - Title: the real dish name, no emoji, hashtags or clickbait. Description: one short \
 sentence about the dish, or null.
 - Tags: AT MOST ONE per group, exactly as written, skip a group when nothing clearly fits:
 {tags}
-  Quick = ready in 30 minutes or less. MealPrep = keeps and reheats well. Protein: always \
-tag the main meat or fish (bacon, ham and chorizo are Pork); Vegetarian only when there is \
-no meat or fish at all.
+  Quick = ready in 30 minutes or less. MealPrep = keeps and reheats well. Starter = a first \
+course or appetizer (voorgerecht). Protein: always tag the main meat or fish (bacon, ham and \
+chorizo are Pork); Vegetarian only when there is no meat or fish at all. Cuisine is where the \
+dish comes from, not the language or country of the website.
 
 OUTPUT SHAPE
 {{
@@ -123,10 +132,26 @@ SOURCE MATERIAL
 {source}"""
 
 
+def language_rule(language: str) -> str:
+    """The prompt line about the language of the text."""
+    if language == LANGUAGE_SOURCE:
+        return (
+            "Write all text in the language the recipe is written in; never translate. Keep the source's own "
+            "words for the title, ingredient names and steps (a Dutch recipe stays Dutch). Natural and concise."
+        )
+    name = LANGUAGES.get(language, language)
+    return f"Write all text in {name}; translate if the source is in another language. Natural and concise."
+
+
+def language_name(language: str) -> str:
+    """For the short prompts: the language to write in."""
+    return "the language of the recipe" if language == LANGUAGE_SOURCE else LANGUAGES.get(language, language)
+
+
 def build_prompt(source: str, language: str, extra: str | None = None) -> str:
     """Build the extraction prompt. ``extra`` is an optional instruction for an experiment."""
     tags = "\n".join(f"  {group}: {' '.join(values)}" for group, values in TAG_GROUPS.items())
-    prompt = PROMPT.format(language=LANGUAGES.get(language, language), tags=tags, source=source)
+    prompt = PROMPT.format(language_rule=language_rule(language), tags=tags, source=source)
     if extra and extra.strip():
         prompt += (
             "\n\nEXTRA INSTRUCTION (it overrides the rules above where they conflict, "
@@ -196,7 +221,7 @@ def _with_extra(prompt: str, extra: str | None) -> str:
 def build_lean_prompt(source: str, language: str, extra: str | None = None) -> str:
     """The short prompt for small models: raw ingredient strings and step text only."""
     return _with_extra(
-        LEAN_PROMPT.format(language=LANGUAGES.get(language, language), tags=_tag_lines(), source=source), extra
+        LEAN_PROMPT.format(language=language_name(language), tags=_tag_lines(), source=source), extra
     )
 
 
@@ -214,7 +239,7 @@ def build_tags_prompt(data: dict[str, Any], language: str, extra: str | None = N
             hints=data.get("_hints") or "-",
             minutes=data.get("total_min") or data.get("cook_min") or "unknown",
             description=data.get("description") or "(none)",
-            language=LANGUAGES.get(language, language),
+            language=language_name(language),
             tags=_tag_lines(),
         ),
         extra,

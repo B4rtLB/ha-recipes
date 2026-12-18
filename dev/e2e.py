@@ -130,13 +130,17 @@ ok((MEDIA / f"bart-s-curry-{a['id']}" / "image.jpg").is_file(), f"folder follows
 # K integration options in the app
 s, st, _ = req("GET", "/api/recipes/settings")
 ok(st["options"]["ai_task_entity"] == "ai_task.fake_ai" and st["options"]["language"] == "en" and st["options"]["transcribe"] is True, f"options {st.get('options')}")
-ok({"id": "stt.fake_stt", "name": "Fake STT"} in st["choices"]["stt_entity"] and len(st["choices"]["language"]) == 2, f"choices {st.get('choices')}")
+ok({"id": "stt.fake_stt", "name": "Fake STT"} in st["choices"]["stt_entity"] and [c["id"] for c in st["choices"]["language"]] == ["source", "en", "nl"], f"choices {st.get('choices')}")
 s, r, _ = req("POST", "/api/recipes/settings", {"options": {"language": "nl", "transcribe": False, "notify_service": "notify.mobile_app_test"}})
 ok(s == 200 and r["options"]["language"] == "nl" and r["options"]["transcribe"] is False, f"options saved {s} {r}")
 ok(os.path.exists(CONFIG / ".storage" / "recipes_instagram_cookies.txt"), "saving options keeps the cookies")
 s, r, _ = req("POST", "/api/recipes", {"url": FIX + "/p/curry.html", "force": True}); nl = wait(r["id"])
 dbg = req("GET", f"/api/recipes/{nl['id']}/debug")[1]
 ok("in Dutch" in dbg["debug"]["ai"]["prompt"], "new language used without a restart")
+s, r, _ = req("POST", "/api/recipes/settings", {"options": {"language": "source"}}); ok(s == 200, f"no translation {s}")
+s, r, _ = req("POST", "/api/recipes", {"url": FIX + "/p/curry.html", "force": True}); own = wait(r["id"])
+ok("never translate" in req("GET", f"/api/recipes/{own['id']}/debug")[1]["debug"]["ai"]["prompt"], "the recipe's own language")
+req("DELETE", f"/api/recipes/{own['id']}")
 s, r, _ = req("POST", "/api/recipes/settings", {"options": {"ai_task_entity": "ai_task.nope"}}); ok(s == 400, f"unknown entity rejected {s}")
 s, r, _ = req("POST", "/api/recipes/settings", {"options": {"bogus": 1}}); ok(s == 400, f"unknown option rejected {s}")
 s, r, _ = req("POST", "/api/recipes/settings", {"options": {"language": "en", "transcribe": True, "notify_service": ""}})
@@ -144,7 +148,12 @@ ok(s == 200 and r["options"]["notify_service"] is None and r["options"]["languag
 # L developer view: debug record, AI re-run, save on confirm
 d = dbg["debug"]
 ok(dbg["available"] and dbg["folder"] == f"weeknight-chicken-curry-{nl['id']}", f"debug available {dbg.get('folder')}")
-ok(d["web_text"].startswith("SCHEMA.ORG") and d["material"] == [d["web_text"]] and d["platform"] == "web", "debug has the web material")
+ok(d["web_text"].startswith("SCHEMA.ORG") and d["material"] == [d["web_text"], d["page_text"]] and d["platform"] == "web", "debug has the web material")
+ok(d["page_text"].startswith("WEB PAGE TEXT (the same page") and "Story..." in d["page_text"], f"the page text next to its JSON-LD {d.get('page_text')!r}")
+# checked against the JSON-LD: the fake AI's "simmer 10-15 minutes" lost the page's 20 min; read again, then flagged
+ok(d["ai"]["check"]["first"] == ["Time missing: 20 min in “Simmer 20 min.”"] and d["ai"]["retry"]["prompt"].endswith("nothing the source doesn't mention.")
+   and d["ai"]["check"]["kept"] == "retry" and d["ai"]["output"] == d["ai"]["retry"]["output"] and d["ai"]["first_output"], f"checked against the source, read again {d['ai'].get('check')}")
+ok(nl["check"] == ["Differs from the source: Time missing: 20 min in “Simmer 20 min.”"] and "source_check" not in nl, f"flagged {nl.get('check')}")
 ok(d["ai"]["entity"] == "ai_task.fake_ai" and d["ai"]["output"].startswith("```json") and "SOURCE MATERIAL" in d["ai"]["prompt"], "debug has prompt and raw output")
 ok(d["timings"].get("ai") is not None and d["timings"].get("web") is not None and d["status"] == "ready", f"timings {d['timings']}")
 vd = req("GET", f"/api/recipes/{b['id']}/debug")[1]["debug"]

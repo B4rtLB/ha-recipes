@@ -1,0 +1,301 @@
+{
+ "kind": "faithful",
+ "cases": [
+  {
+   "name": "made-up supermarket page: JSON-LD without step amounts, page text with them",
+   "input": {
+    "html": "<!DOCTYPE html><html lang=\"nl\"><head><meta property=\"og:image\" content=\"/img/appels.jpg\">\n<script type=\"application/ld+json\">{\"@context\": \"https://schema.org\", \"@type\": \"Recipe\", \"name\": \"Gestoofde appeltjes met kaneelcrumble\", \"description\": \"Warme appeltjes uit de oven met een knapperige crumble.\", \"totalTime\": \"PT1H30M\", \"recipeYield\": \"4\", \"recipeCategory\": \"nagerecht\", \"keywords\": \"vegetarisch, oven, winter\", \"recipeIngredient\": [\"4 handappels\", \"150 ml water\", \"60 g bruine suiker\", \"2 kaneelstokjes\", \"3 hele kruidnagels\", \"80 g bloem\", \"60 g koude boter\", \"0.5 tl kaneel\"], \"recipeInstructions\": [{\"@type\": \"HowToStep\", \"text\": \"Schil de appels en snijd ze in vieren.\"}, {\"@type\": \"HowToStep\", \"text\": \"Breng het water met de suiker, de kaneelstokjes en de kruidnagels aan de kook.\"}, {\"@type\": \"HowToStep\", \"text\": \"Laat de appels er 15 min. in stoven.\"}, {\"@type\": \"HowToStep\", \"text\": \"Verwarm de oven voor op 180 °C.\"}, {\"@type\": \"HowToStep\", \"text\": \"Wrijf de bloem met de boter en de kaneel tot kruimels.\"}, {\"@type\": \"HowToStep\", \"text\": \"Bak de crumble in 25 min. goudbruin.\"}, {\"@type\": \"HowToStep\", \"text\": \"Laat 40 min. afkoelen en schep de crumble over de appels.\"}]}</script></head>\n<body><header><nav><a>Recepten</a><a>Bonus</a></nav></header><main>\n<h1>Gestoofde appeltjes met kaneelcrumble</h1><p>Warme appeltjes uit de oven met een knapperige crumble.</p>\n<p><span>20 min. bereiden</span><span>, 30 min. oventijd</span><span>, 40 min. wachten</span></p>\n<h2>Ingrediënten</h2><ul><li><p>4 handappels</p></li><li><p>150 ml water</p></li><li><p>60 g bruine suiker</p></li>\n<li><p>2 kaneelstokjes</p></li><li><p>3 hele kruidnagels</p></li><li><p>80 g bloem</p></li><li><p>60 g koude boter</p></li><li><p>½ tl kaneel</p></li></ul>\n<button>Kies producten</button>\n<h2>Aan de slag</h2><ol>\n<li><p>Schil de appels en snijd ze in vieren. Breng 100 ml water met de suiker, de kaneelstokjes en de kruidnagels aan de kook en laat de appels er 15 min. in stoven.</p></li>\n<li><p>Verwarm de oven voor op 180 °C. Wrijf de bloem met de helft van de boter en de kaneel tot kruimels en bak de crumble in 25 min. goudbruin.</p></li>\n<li><p>Laat 40 min. afkoelen en schep de crumble over de appels. Leg de rest van de boter er in klontjes op.</p></li></ol>\n<ul><li><span>bereidingstip</span><span>Je kunt de appels een dag van tevoren stoven.</span></li></ul>\n<h2>Gerelateerde recepten</h2>\n<a data-testid=\"recipe-card\" class=\"card\" href=\"/recept/2\"><p>Appeltaart</p><p>90 min</p></a>\n</main><footer>Klantenservice</footer></body></html>",
+    "url": "https://shop.example/recept/1",
+    "readings": {
+     "translated, times and an ingredient lost": {
+      "title": "Stewed Apples with Cinnamon Crumble",
+      "servings": 4,
+      "prep_min": 30,
+      "cook_min": 60,
+      "total_min": 90,
+      "estimated": true,
+      "ingredient_groups": [
+       {
+        "name": null,
+        "items": [
+         {
+          "qty": 4,
+          "qty_max": null,
+          "unit": null,
+          "name": "apples",
+          "note": null,
+          "original": null
+         },
+         {
+          "qty": 150,
+          "qty_max": null,
+          "unit": "ml",
+          "name": "water",
+          "note": null,
+          "original": null
+         },
+         {
+          "qty": 60,
+          "qty_max": null,
+          "unit": "g",
+          "name": "brown sugar",
+          "note": null,
+          "original": null
+         },
+         {
+          "qty": 2,
+          "qty_max": null,
+          "unit": "stick",
+          "name": "cinnamon",
+          "note": null,
+          "original": null
+         },
+         {
+          "qty": 80,
+          "qty_max": null,
+          "unit": "g",
+          "name": "flour",
+          "note": null,
+          "original": null
+         },
+         {
+          "qty": 30,
+          "qty_max": null,
+          "unit": "g",
+          "name": "cold butter",
+          "note": null,
+          "original": null
+         },
+         {
+          "qty": 0.5,
+          "qty_max": null,
+          "unit": "tsp",
+          "name": "ground cinnamon",
+          "note": null,
+          "original": null
+         },
+         {
+          "qty": null,
+          "qty_max": null,
+          "unit": null,
+          "name": "vanilla ice cream",
+          "note": "to serve",
+          "original": null
+         }
+        ]
+       }
+      ],
+      "steps": [
+       {
+        "text": "Peel and quarter the apples. Bring the water, sugar and cinnamon to a boil and stew the apples until soft.",
+        "timers": [
+         {
+          "seconds": 900,
+          "label": "Stew"
+         }
+        ],
+        "uses": [
+         {
+          "as": "water",
+          "group": null,
+          "name": "water"
+         }
+        ]
+       },
+       {
+        "text": "Preheat the oven to 180 °C. Rub the flour, butter and cinnamon into crumbs and bake until golden.",
+        "timers": []
+       },
+       {
+        "text": "Leave to cool and spoon the crumble over the apples.",
+        "timers": [
+         {
+          "seconds": 2400,
+          "label": "Cool"
+         }
+        ]
+       }
+      ]
+     },
+     "faithful": {
+      "title": "Gestoofde appeltjes met kaneelcrumble",
+      "servings": 4,
+      "prep_min": 20,
+      "cook_min": 30,
+      "total_min": 90,
+      "estimated": false,
+      "ingredient_groups": [
+       {
+        "name": "Appeltjes",
+        "items": [
+         {
+          "qty": 4,
+          "qty_max": null,
+          "unit": null,
+          "name": "handappels",
+          "note": null,
+          "original": null
+         },
+         {
+          "qty": 150,
+          "qty_max": null,
+          "unit": "ml",
+          "name": "water",
+          "note": null,
+          "original": null
+         },
+         {
+          "qty": 60,
+          "qty_max": null,
+          "unit": "g",
+          "name": "bruine suiker",
+          "note": null,
+          "original": null
+         },
+         {
+          "qty": 2,
+          "qty_max": null,
+          "unit": null,
+          "name": "kaneelstokjes",
+          "note": null,
+          "original": null
+         },
+         {
+          "qty": 3,
+          "qty_max": null,
+          "unit": null,
+          "name": "kruidnagels",
+          "note": "heel",
+          "original": null
+         }
+        ]
+       },
+       {
+        "name": "Crumble",
+        "items": [
+         {
+          "qty": 80,
+          "qty_max": null,
+          "unit": "g",
+          "name": "bloem",
+          "note": null,
+          "original": null
+         },
+         {
+          "qty": 30,
+          "qty_max": null,
+          "unit": "g",
+          "name": "koude boter",
+          "note": null,
+          "original": null
+         },
+         {
+          "qty": 0.5,
+          "qty_max": null,
+          "unit": "tsp",
+          "name": "kaneel",
+          "note": null,
+          "original": null
+         }
+        ]
+       },
+       {
+        "name": "Afmaken",
+        "items": [
+         {
+          "qty": 30,
+          "qty_max": null,
+          "unit": "g",
+          "name": "koude boter",
+          "note": null,
+          "original": null
+         }
+        ]
+       }
+      ],
+      "steps": [
+       {
+        "text": "Schil de appels en snijd ze in vieren. Breng 100 ml water met de suiker, de kaneelstokjes en de kruidnagels aan de kook en laat de appels er 15 min. in stoven.",
+        "timers": [
+         {
+          "seconds": 900,
+          "label": "Stoven"
+         }
+        ]
+       },
+       {
+        "text": "Verwarm de oven voor op 180 °C. Wrijf de bloem met de helft van de boter en de kaneel tot kruimels en bak de crumble in 25 min. goudbruin.",
+        "timers": [
+         {
+          "seconds": 1500,
+          "label": "Bakken"
+         }
+        ]
+       },
+       {
+        "text": "Laat 40 min. afkoelen en schep de crumble over de appels. Leg de rest van de boter er in klontjes op.",
+        "timers": [
+         {
+          "seconds": 2400,
+          "label": "Afkoelen"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   "expected": {
+    "page_text": [
+     "WEB PAGE TEXT (the same page as the JSON-LD; it can have amounts, times and tips the JSON-LD lacks):",
+     "Gestoofde appeltjes met kaneelcrumble",
+     "Warme appeltjes uit de oven met een knapperige crumble.",
+     "20 min. bereiden , 30 min. oventijd , 40 min. wachten",
+     "Ingrediënten",
+     "- 4 handappels",
+     "- 150 ml water",
+     "- 60 g bruine suiker",
+     "- 2 kaneelstokjes",
+     "- 3 hele kruidnagels",
+     "- 80 g bloem",
+     "- 60 g koude boter",
+     "- ½ tl kaneel",
+     "Aan de slag",
+     "- Schil de appels en snijd ze in vieren. Breng 100 ml water met de suiker, de kaneelstokjes en de kruidnagels aan de kook en laat de appels er 15 min. in stoven.",
+     "- Verwarm de oven voor op 180 °C. Wrijf de bloem met de helft van de boter en de kaneel tot kruimels en bak de crumble in 25 min. goudbruin.",
+     "- Laat 40 min. afkoelen en schep de crumble over de appels. Leg de rest van de boter er in klontjes op.",
+     "- bereidingstip Je kunt de appels een dag van tevoren stoven."
+    ],
+    "readings": {
+     "translated, times and an ingredient lost": {
+      "problems": [
+       "Missing: 3 hele kruidnagels",
+       "Missing: 60 g koude boter",
+       "Time missing: 25 min in “Bak de crumble in 25 min. goudbruin.”"
+      ],
+      "hints": [
+       "The step text lost the time 15 min (only on a timer)",
+       "The step text lost the time 40 min (only on a timer)"
+      ],
+      "times": [
+       30,
+       60,
+       90,
+       true
+      ]
+     },
+     "faithful": {
+      "problems": [],
+      "hints": [],
+      "times": [
+       20,
+       30,
+       90,
+       false
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

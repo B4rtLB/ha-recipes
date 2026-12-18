@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from . import ai, edit, preprocess, sources, video
+from . import ai, edit, faithful, preprocess, sources, video
 from .const import (
     CONF_AI_TASK_ENTITY,
     CONF_EXTRACTION_MODE,
@@ -29,6 +29,7 @@ from .const import (
     DEFAULT_LANGUAGE,
     EXTRACTION_LEAN,
     EXTRACTION_MODES,
+    LANGUAGE_SOURCE,
     MAX_TRANSCRIBE_SECONDS,
     STATUS_ERROR,
     STATUS_PROCESSING,
@@ -183,7 +184,7 @@ class RecipeProcessor:
             await self._notify(recipe_id, failed=True)
             return
 
-        fields = ai.normalize(data)
+        fields = self._fields(data, dbg.data.get("jsonld"), dbg.data["ai"])
         if not media.get("image") and media.get("poster"):
             media["image"] = media["poster"]
         # An edited recipe is kept as "your version" before the new read replaces it.
@@ -292,13 +293,24 @@ class RecipeProcessor:
                     web = sources.SourceContent(
                         text=recipe["page_text"], canonical_url=url,
                         image_url=recipe.get("page_image"), jsonld=recipe.get("page_jsonld"),
+                        page_text=recipe.get("page_body"),
                     )
+                    if web.jsonld and not web.page_text:
+                        # shared before the page text was kept: try the server (some sites block it)
+                        try:
+                            fetched = await sources.fetch_web(self.session, url)
+                            web.page_text = fetched.page_text
+                        except (aiohttp.ClientError, TimeoutError) as err:
+                            notes.append(f"page text not available: {type(err).__name__}")
                 else:
                     web = await sources.fetch_web(self.session, url)
             dbg.data["web_text"] = web.text
+            dbg.data["page_text"] = web.page_text
             if web.jsonld:
                 dbg.data["jsonld"] = sources.slim_jsonld(web.jsonld)
             material.append(web.text)
+            if web.page_text:
+                material.append(web.page_text)
             source["url_canonical"] = web.canonical_url
             if web.image_url and not media.get("image"):
                 await self._save_remote_image(web.image_url, folder, media, referer=url)
@@ -339,8 +351,16 @@ class RecipeProcessor:
         record["mode"] = mode
         if mode != EXTRACTION_LEAN:
             prompt = prompt or ai.build_prompt("\n\n".join(material) or "(see attachment)", language, instruction)
-            return await self._extract(prompt, attachments, record)
+            data = await self._extract(prompt, attachments, record)
+            ref = None if attachments else self._reference(jsonld)
+            if ref is None or data.get("recipe_found") is False:
+                record["source_check"] = []
+                return data
+            return await self._check_source(data, ref, prompt, attachments, material, language, record)
 
+        if any(block.startswith("SCHEMA.ORG") for block in material):
+            # lean mode reads the JSON-LD as before; the page text next to it is for classic
+            material = [block for block in material if not block.startswith("WEB PAGE TEXT (the same page")]
         prepared = preprocess.prepare(material)
         record["prepared"] = prepared
         record["prepared_chars"] = sum(len(p) for p in prepared)
@@ -353,6 +373,59 @@ class RecipeProcessor:
         return ai.lean_to_full(data) if data.get("recipe_found") is not False else data
 
     @staticmethod
+    def _reference(jsonld: dict[str, Any] | None) -> dict[str, Any] | None:
+        """What the page's JSON-LD says, to check the AI's reading against."""
+        return faithful.reference(sources.jsonld_to_data(jsonld)) if jsonld else None
+
+    def _fields(self, data: dict[str, Any], jsonld: dict[str, Any] | None, record: dict[str, Any]) -> dict[str, Any]:
+        """AI output -> recipe fields: cleaned up, the source's own times, what differs from the source."""
+        fields = faithful.anchor(ai.normalize(data), None if record.get("shortcut") else self._reference(jsonld))
+        fields["source_check"] = list(record.get("source_check") or [])
+        return fields
+
+    async def _check_source(
+        self,
+        data: dict[str, Any],
+        ref: dict[str, Any],
+        prompt: str,
+        attachments: list[Path],
+        material: list[str],
+        language: str,
+        record: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Hold the reading against the JSON-LD; read once more when it differs, keep the better one."""
+        text = "\n\n".join(material)
+        same = language == LANGUAGE_SOURCE
+
+        def review(found: dict[str, Any]) -> faithful.Review:
+            return faithful.review(faithful.anchor(ai.normalize(found), ref), ref, text, same)
+
+        first = review(data)
+        record["check"] = {"first": [*first.problems, *first.hints]}
+        if not first.score:
+            record["source_check"] = []
+            return data
+        retry: dict[str, Any] = {}
+        record["retry"] = retry
+        try:
+            again = await self._extract(prompt + faithful.retry_note(first), attachments, retry)
+        except (ValueError, HomeAssistantError, TimeoutError) as err:
+            retry["error"] = f"{type(err).__name__}: {err}"
+            record["source_check"] = first.problems
+            return data
+        second = review(again) if again.get("recipe_found") is not False else None
+        record["check"]["retry"] = [*second.problems, *second.hints] if second else ["no recipe found"]
+        if second is not None and second.score <= first.score:
+            record["check"]["kept"] = "retry"
+            record["source_check"] = second.problems
+            # the developer view shows the output that was kept; the first one stays next to it
+            record["first_output"], record["output"] = record.get("output"), retry.get("output")
+            return again
+        record["check"]["kept"] = "first"
+        record["source_check"] = first.problems
+        return data
+
+    @staticmethod
     def _jsonld_shortcut(jsonld: dict[str, Any] | None, language: str) -> dict[str, Any] | None:
         """Recipe data straight from schema.org JSON-LD, when it is complete and in our language."""
         if not jsonld:
@@ -360,6 +433,8 @@ class RecipeProcessor:
         data = sources.jsonld_to_data(jsonld)
         if data is None:
             return None
+        if language == LANGUAGE_SOURCE:
+            return data
         text = " ".join(data["steps"][:3])
         return data if ai.guess_language(text) == language else None  # else the AI translates it
 
@@ -462,7 +537,7 @@ class RecipeProcessor:
         )
         record["seconds"] = round(time.monotonic() - started, 2)
         found = data.get("recipe_found") is not False
-        record["fields"] = ai.normalize(data) if found else None
+        record["fields"] = self._fields(data, dbg.get("jsonld"), record) if found else None
         self.experiments[recipe_id] = record
         return record
 
@@ -475,7 +550,10 @@ class RecipeProcessor:
         self._set(recipe_id, **fields, status=STATUS_READY, error=None, progress=None)
         await self.store.async_rename_media(recipe_id)
         dbg = await self.read_debug(recipe_id) or {}
-        dbg["ai"] = {k: record.get(k) for k in ("entity", "prompt", "output", "instruction", "at", "mode", "prepared", "shortcut")}
+        dbg["ai"] = {
+            k: record.get(k)
+            for k in ("entity", "prompt", "output", "first_output", "instruction", "at", "mode", "prepared", "shortcut", "check", "retry", "source_check")
+        }
         dbg["mode"] = record.get("mode")
         dbg["prepared"] = record.get("prepared")
         dbg.setdefault("timings", {})["ai"] = record.get("seconds")
@@ -672,7 +750,10 @@ def new_recipe_from_payload(
         # keep only its recipe text, photo and recipe data, never the scripts and ads around them.
         try:
             content = sources.content_from_html(text, url)
-            page = {"page_text": content.text, "page_image": content.image_url, "page_jsonld": content.jsonld}
+            page = {
+                "page_text": content.text, "page_image": content.image_url, "page_jsonld": content.jsonld,
+                "page_body": content.page_text,
+            }
         except Exception:  # noqa: BLE001 - then the server fetches the page itself
             page = {}
         text = ""
