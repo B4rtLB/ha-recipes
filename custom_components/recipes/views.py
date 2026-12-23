@@ -36,6 +36,7 @@ from .const import (
     SIGNED_URL_HOURS,
     STATUS_ERROR,
     STATUS_READY,
+    TAG_GROUPS,
     URL_API,
     URL_APP,
     VERSION,
@@ -269,6 +270,8 @@ class RecipesListView(HomeAssistantView):
         return self.json({
             "recipes": [serialize(hass, r, full=False) for r in recipes],
             "collections": _data(hass).store.collections,
+            # the filter chips: groups in chip order (the app adds its own "Video" chip)
+            "tag_groups": list(TAG_GROUPS.items()),
             "version": VERSION,
         })
 

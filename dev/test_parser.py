@@ -2,7 +2,8 @@
 
 Covers dev/golden/*.json: ingredient parsing and metric conversion, step text and timers,
 the preprocessing of captions / transcripts / web text, the JSON-LD shortcut, and the check of
-a reading against its page (faithful.py).
+a reading against its page (faithful.py), and the amounts as the app shows them (amounts.json:
+pdf.py here, the same cases against app.js in dev/test_amounts.js).
 Also small checks of the other pure modules (edit.py, pdf.py, week.py).
 
     .venv/bin/python test_parser.py            # check
@@ -66,6 +67,8 @@ def run(kind, case):
         return sources.html_to_text(value).split("\n")
     if kind == "faithful":
         return faithful_case(value)
+    if kind == "amount":
+        return amount_case(value)
     raise SystemExit(f"unknown kind {kind}")
 
 
@@ -86,6 +89,17 @@ def faithful_case(case):
             "times": [fields["prep_min"], fields["cook_min"], fields["total_min"], fields["estimated"]],
         }
     return {"page_text": (content.page_text or "").split("\n"), "readings": readings}
+
+
+def amount_case(case):
+    """formatQty / scaleOriginal / stepTexts of app.js, here their copies in pdf.py."""
+    pdf = pure_package("pdf")
+    factor = case.get("factor", 1)
+    if "steps" in case:
+        return pdf.step_texts({"ingredient_groups": case["ingredient_groups"], "steps": case["steps"]}, factor, case.get("units", "metric"))
+    if "original" in case:
+        return pdf.scale_original(case["original"], factor)
+    return pdf.format_qty(None if case["qty"] is None else case["qty"] * factor, case.get("unit"))
 
 
 def pure_package(name):
@@ -153,51 +167,12 @@ def edit_cases():
     yield "and back again, the tip stays", [recipe["title"], recipe["steps"][0].get("tip"), edit.restorable(recipe)], ["B", "Press it", "mine"]
 
     pdf = pure_package("pdf")
-    yield "original amounts scale", [pdf.scale_original(x, 2) for x in ("1½ cups", "1/2 cup", "1 1/2 lb", "2-3 oz")], \
-        ["3 cups", "1 cup", "3 lb", "4-6 oz"]
     yield "alternative step numbers", pdf.step_numbers([{}, {}, {"alt": True}, {}]), ["1", "2A", "2B", "3"]
     body = pdf.recipe_pdf({"title": "T", "ingredient_groups": [{"items": [cups]}], "my_notes": "secretnote",
                            "steps": [{"text": "a", "label": "Oven", "tip": "secrettip"}, {"text": "b", "alt": True}]}, units="original")
     text = b"".join(zlib.decompress(s) for s in re.findall(rb"/FlateDecode /Length \d+ >>\nstream\n(.*?)\nendstream", body, re.S))
     yield "PDF: cups, 1A/1B, never your tips", \
         [b"1\xbd" in text, b"(1A)" in text, b"(OVEN)" in text, b"secret" in text], [True, True, True, False]
-
-
-def amount_cases() -> None:
-    """Amounts behind ingredients in steps: scaled from the list, and nothing when in doubt."""
-    pdf = load("pdf")
-
-    def item(name: str, qty: float, unit: str) -> dict:
-        return {"qty": qty, "qty_max": None, "unit": unit, "name": name, "note": None, "original": None}
-
-    groups = [
-        {"name": "Sauce", "items": [item("hoisin sauce", 4, "tbsp"), item("vinegar", 1, "tsp"), item("oil", 2, "tbsp")]},
-        {"name": "Bowl", "items": [item("vinegar", 3, "tsp")]},
-    ]
-
-    def use(words: str, name: str, group: str | None = "Sauce") -> dict:
-        return {"as": words, "name": name, "group": group}
-
-    def texts(steps: list, factor: float = 1) -> list:
-        return pdf.step_texts({"ingredient_groups": groups, "steps": steps}, factor, "metric")
-
-    text = "Add Hoisin sauce and vinegar."
-    step = {"text": text, "uses": [use("hoisin sauce", "hoisin sauce"), use("vinegar", "vinegar")]}
-    assert texts([step]) == ["Add Hoisin sauce (4 tbsp) and vinegar (1 tsp)."], texts([step])
-    assert texts([step], 2) == ["Add Hoisin sauce (8 tbsp) and vinegar (2 tsp)."], texts([step], 2)
-    for unsure in ("Add half of the oil.", "Add the remaining oil.", "Add 1 tbsp of the oil.", "Add the boiled water.", "Put the oil into each deep bowl.",
-                   "Divide the oil over the plates."):
-        assert texts([{"text": unsure, "uses": [use("oil", "oil")]}]) == [unsure], unsure
-    for unsure in ("Meng de rest van de oil met de azijn.", "Besprenkel met de helft van de oil.", "Giet er 1 el oil bij.",
-                   "Verdeel de oil over de borden.", "Doe wat oil in elke kom."):
-        assert texts([{"text": unsure, "uses": [use("oil", "oil")]}]) == [unsure], unsure
-    assert texts([{"text": "Giet de oil erbij.", "uses": [use("oil", "oil")]}]) == ["Giet de oil (2 tbsp) erbij."]
-    twice = [{"text": "Heat the oil.", "uses": [use("oil", "oil")]}, {"text": "Add oil.", "uses": [use("oil", "oil")]}]
-    assert texts(twice) == ["Heat the oil.", "Add oil."]
-    either = [dict(twice[0]), dict(twice[1], alt=True)]
-    assert texts(either) == ["Heat the oil (2 tbsp).", "Add oil (2 tbsp)."]
-    assert texts([{"text": text, "uses": [use("vinegar", "vinegar", "Gone")]}]) == [text]  # two vinegars
-    print("amounts in steps: ok")
 
 
 def read_cases():
@@ -411,7 +386,6 @@ def main():
                 print(f"FAIL {label}\n  want {json.dumps(case['expected'], ensure_ascii=False)}\n  got  {json.dumps(got, ensure_ascii=False)}")
         if update:
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
-    amount_cases()
     prep_cases()
     for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *collection_cases()]:
         total += 1
