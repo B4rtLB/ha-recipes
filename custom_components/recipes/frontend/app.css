@@ -473,20 +473,40 @@ img { display: block; }
 .ing.done .qty, .ing.done .note { color: inherit; }
 
 .steps { list-style: none; margin: 8px 0 0; padding: 0; }
-.step { display: flex; gap: 14px; padding: 14px 0 18px; border-bottom: 0.5px solid var(--sep); overflow: hidden; cursor: pointer; user-select: none; }
-.step:last-child { border-bottom: 0; }
+/* Swipe right to cross off: .step-row moves over .under. As wide as the screen, so it slides in from the edge. */
+.step { position: relative; margin: 0 calc(-1 * var(--gutter)); overflow: hidden; cursor: pointer; -webkit-user-select: none; user-select: none; }
+.step:not(:last-child)::after { content: ""; position: absolute; left: var(--gutter); right: var(--gutter); bottom: 0; border-bottom: 0.5px solid var(--sep); }
+.step .step-row {
+  position: relative; display: flex; gap: 14px; padding: 14px var(--gutter) 18px; background: var(--bg);
+  touch-action: pan-y pinch-zoom; transition: transform 0.35s var(--spring);
+}
+.step.moving .step-row { transition: none; }
+.step .under { position: absolute; inset: 0; display: flex; align-items: center; padding-left: 24px; background: var(--accent); visibility: hidden; }
+.step.moving .under, .step.nudge .under { visibility: visible; }
+.step .under svg { width: 26px; height: 26px; transform: scale(0.6); transition: transform 0.25s var(--spring); }
+.step.far .under svg { transform: scale(1.1); }
+.step.nudge .step-row { animation: step-nudge 0.55s ease; }
+@keyframes step-nudge { 40% { transform: translateX(40px); } }
+.step .side { flex: none; width: 30px; display: flex; flex-direction: column; align-items: center; }
+/* where the step is in the video; room for "12:34" without pushing the text */
+.step .at { position: relative; display: flex; align-items: center; gap: 3px; margin: 7px -8px 0; font: 700 12px/1.2 var(--font-round); font-variant-numeric: tabular-nums; color: var(--accent); }
+.step .at svg { width: 9px; height: 9px; }
+.step .at::before { content: ""; position: absolute; inset: -4px -6px -14px; }
+.step.done .at { display: none; }
+.step.playing .num { box-shadow: 0 0 0 2px var(--accent); }
 .num {
-  width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  position: relative; width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center;
   font-family: var(--font-round); font-weight: 700; font-size: 15px; background: var(--bg-elev-2);
   transition: background-color 0.25s, transform 0.4s var(--spring);
 }
+.num::before { content: ""; position: absolute; inset: -8px -10px -6px; } /* easier to hit */
 .num > * { grid-area: 1 / 1; }
 .num svg { width: 16px; height: 16px; color: #000; opacity: 0; transform: scale(0.4); transition: all 0.35s var(--spring); }
 .step.done .num > span { visibility: hidden; }
 .step .body { flex: 1; min-width: 0; }
 .step p { margin: 3px 0 0; font-size: 18px; line-height: 1.5; letter-spacing: -0.005em; }
 /* A crossed-off step folds to one struck-through line, like a ticked ingredient. Tap to open it again. */
-.step.done { padding: 12px 0; }
+.step.done .step-row { padding-top: 12px; padding-bottom: 12px; }
 .step.done .seg, .step.done .timers, .step.done .tipline { display: none; }
 .step.done p { color: var(--label-3); text-decoration: line-through; text-decoration-color: var(--label-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .timers { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

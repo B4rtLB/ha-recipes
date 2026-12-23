@@ -129,6 +129,11 @@ s, r, _ = req("POST", HOOK, {"url": "http://tiktok.com.localhost:8000/long.mp4"}
 c2 = wait(r["id"], 180)
 heard = req("GET", f"/api/recipes/{c2['id']}/debug?full=1")[1]["debug"]
 ok(heard["transcript"] == "spoken: two cups of rice spoken: two cups of rice" and heard["transcript_gaps"] == [] and "unheard" not in c2, f"long video in pieces {heard.get('transcript')}")
+clip = c2["steps"][1].get("clip") or {}
+ok(len(heard["transcript_times"]) == 10 and 10 < clip.get("start", 0) < 15 and 40 < clip.get("end", 0) < 48 and not any("said" in x or "clip" in x for x in (c2["steps"][0], c2["steps"][2])),
+   f"a step knows its part of the video {clip}")
+s, r, _ = req("PATCH", f"/api/recipes/{c2['id']}", {"steps": [c2["steps"][1], {"text": "From another recipe.", "clip": {"start": 1, "end": 5}}]})
+ok(s == 200 and r["steps"][0].get("clip") == clip and "clip" not in r["steps"][1], "editing keeps the step's part, a step from elsewhere has none")
 req("DELETE", f"/api/recipes/{c2['id']}")
 # D upload multipart via webhook
 bnd = uuid.uuid4().hex

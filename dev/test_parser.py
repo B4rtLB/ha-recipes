@@ -500,14 +500,60 @@ def sound_cases():
 
     def listen(engine, *ends):
         edges = [0, *ends]
-        return asyncio.run(RecipeProcessor._listen(engine, None, [(a, b, b"x") for a, b in zip(edges, edges[1:])]))
+        return asyncio.run(RecipeProcessor._listen(engine, None, [(a, b, b"x", []) for a, b in zip(edges, edges[1:])]))
 
-    yield "the pieces become one text", listen(Engine("Fry it.", "Add water."), 50, 100), ("Fry it. Add water.", [])
-    yield "a failed piece is tried again", listen(Engine("Fry it.", None, "Add water."), 50, 100), ("Fry it. Add water.", [])
-    yield "a piece without speech is named", listen(Engine("Fry it.", None, "", "Done."), 50, 100, 121), ("Fry it. Done.", ["0:50-1:40"])
-    yield "a short outro is not", listen(Engine("Fry it.", "", ""), 50, 56), ("Fry it.", [])
-    yield "no speech at all", listen(Engine("", "", "", ""), 50, 100), (None, [])
-    yield "one piece is tried once", listen(Engine(""), 30), (None, [])
+    yield "the pieces become one text", listen(Engine("Fry it.", "Add water."), 50, 100)[:2], ("Fry it. Add water.", [])
+    yield "a failed piece is tried again", listen(Engine("Fry it.", None, "Add water."), 50, 100)[:2], ("Fry it. Add water.", [])
+    yield "a piece without speech is named", listen(Engine("Fry it.", None, "", "Done."), 50, 100, 121)[:2], ("Fry it. Done.", ["0:50-1:40"])
+    yield "a short outro is not", listen(Engine("Fry it.", "", ""), 50, 56)[:2], ("Fry it.", [])
+    yield "no speech at all", listen(Engine("", "", "", ""), 50, 100)[:2], (None, [])
+    yield "one piece is tried once", listen(Engine(""), 30)[:2], (None, [])
+    yield "every word gets a time, counted from its own piece", listen(Engine("Fry it.", "Add water."), 50, 100)[2], [0.0, 25.0, 50.0, 68.2]
+
+
+def moment_cases():
+    """Where in the video a step is explained (moments.py)."""
+    moments = load("moments")
+    yield "words are spread over the sound, not over the silence", \
+        moments.word_times("aaa bbb", 10, 20, [9.0] * 20 + [0.0] * 60 + [9.0] * 20), [10.0, 18.0]
+    yield "no loudness known: spread evenly", moments.word_times("aaa bbb ccc ddd", 0, 8, []), [0.0, 2.0, 4.0, 6.0]
+    yield "equally loud all along: spread evenly", moments.word_times("aaa bbb", 0, 4, [100.0, 98.0, 99.0, 100.0]), [0.0, 2.0]
+    yield "no words", moments.word_times(" ", 0, 8, [1.0]), []
+
+    spoken = ("Hey guys welcome back. First press the tofu and tear it up. Then fry it in a pan until golden. "
+              "Now mix the soy sauce with mirren and sugar. Toss it all together and enjoy.")
+    times = [float(k) for k in range(len(spoken.split()))]  # a word per second
+
+    def clips(*said, transcript=spoken, at=times, duration=40.0):
+        steps = [{"text": "x", "said": {"from": s[0], "to": s[1]} if s else None} for s in said]
+        moments.place(steps, transcript, at, duration)
+        assert not any("said" in step for step in steps)
+        return [(c["start"], c["end"]) if (c := step.get("clip")) else None for step in steps]
+
+    press, fry = ("First press the tofu", "and tear it up."), ("then fry it in", "until golden")
+    mix, toss = ("now mix the soy sauce", "mirren and sugar"), ("Toss it all together", "")
+    yield "each step its own part, two seconds early", clips(press, fry, mix, toss), [(2.0, 13.0), (10.0, 21.0), (18.0, 30.0), (27.0, 40.0)]
+    yield "a step the video doesn't talk about has none", clips(press, None, mix), [(2.0, 13.0), None, (18.0, 30.0)]
+    yield "words that are not in the transcript: nothing made up", clips(("Bake it in the oven", "for 20 minutes")), [None]
+    yield "one word copied differently is still found", clips(("Now mix the soya sauce with", "mirin and sugar")), [(18.0, 40.0)]
+    yield "out of order in the video: that step has none", clips(press, toss, fry, mix), [(2.0, 13.0), None, (10.0, 21.0), (18.0, 30.0)]
+    yield "words said twice: the next place after the step before", \
+        clips(("add the salt now", ""), ("add the salt now", ""), transcript="add the salt now stir add the salt now", at=[float(k * 5) for k in range(9)], duration=60.0), [(0.0, 25.0), (23.0, 60.0)]
+    yield "two common words are not a place", clips(("add the", ""), transcript="add the oil add the salt", at=[0.0, 1, 2, 3, 4, 5]), [None]
+    yield "never past the end of the video", clips(toss, duration=30.0), [(27.0, 30.0)]
+    yield "a video without a transcript", clips(press, transcript=None, at=[]), [None]
+    yield "an older record without times", clips(press, at=None), [None]
+    odd = [{"text": "x", "said": "First press the tofu"}, {"text": "y", "said": {"from": 3}}]
+    moments.place(odd, spoken, times, 40.0)
+    yield "an odd answer from the AI", odd, [{"text": "x"}, {"text": "y"}]
+
+    edit = pure_package("edit")
+    clip = {"start": 2.0, "end": 9.5}
+    recipe = {"title": "A", "steps": [{"text": "Fry.", "timers": [], "clip": clip}]}
+    sent = edit.clean_changes({"steps": [{"text": "Fry it.", "clip": {"start": 2, "end": 9.5}}, {"text": "Pasted.", "clip": {"start": 4, "end": 8}},
+                                         {"text": "Odd.", "clip": {"start": "1", "end": True}}]})
+    yield "an edited step keeps its part of the video, a step from another recipe doesn't", \
+        [step.get("clip") for step in edit.mark_edit(recipe, sent, "t1")["steps"]], [clip, None, None]
 
 
 PAGE = """<!DOCTYPE html><html><head><title>Soup</title><meta property="og:image" content="/og.jpg">
@@ -702,7 +748,7 @@ def main():
         if update:
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     prep_cases()
-    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *method_cases(), *sound_cases(), *collection_cases(),
+    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *method_cases(), *sound_cases(), *moment_cases(), *collection_cases(),
                             *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases()]:
         total += 1
         if got != want:

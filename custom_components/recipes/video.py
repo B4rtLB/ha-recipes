@@ -237,8 +237,8 @@ def _levels(video: Path, max_seconds: int) -> list[float]:
     return [sum(map(abs, samples[k:k + size])) / size for k in range(0, len(samples), size)]
 
 
-def audio_pieces(video: Path, max_seconds: int) -> list[tuple[float, float, bytes]]:
-    """The video's sound for speech-to-text as (start, end, mono 16 kHz Opus/OGG), in pieces the service accepts."""
+def audio_pieces(video: Path, max_seconds: int) -> list[tuple[float, float, bytes, list[float]]]:
+    """The video's sound for speech-to-text as (start, end, mono 16 kHz Opus/OGG, loudness), in pieces the service accepts."""
     ff = ffmpeg_bin()
     if ff is None:
         return []
@@ -253,7 +253,7 @@ def audio_pieces(video: Path, max_seconds: int) -> list[tuple[float, float, byte
                 check=True, capture_output=True, timeout=300,
             ).stdout
             if len(data) > 1000:
-                pieces.append((start, end, data))
+                pieces.append((start, end, data, levels[round(start / LEVEL_STEP):round(end / LEVEL_STEP)]))
     except (OSError, subprocess.SubprocessError) as err:
         _LOGGER.debug("Audio extraction failed: %s", err)
         return []

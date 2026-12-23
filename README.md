@@ -7,7 +7,7 @@ Home Assistant does the work in the background:
 - **Videos**: TikTok, Instagram and YouTube videos are downloaded with [yt-dlp](https://github.com/yt-dlp/yt-dlp), stored locally and made iPhone-friendly (H.264/HEVC `hvc1`, fast start).
 - **Reading the recipe**: your **AI Task** entity (for example OpenAI) turns the caption, web page, photo or PDF into a clean recipe: ingredient groups, metric units with the original amount kept, one step per cooking stage with timers, tips, tags and a "Get ready first" list. It never invents ingredients.
 - **Checked without AI**: the parser reads every ingredient line of the source again and puts clear slips right (1 tsp shown as 5 tsp, ½ tsp as 5 g). A reading from a recipe website is held against the page's own recipe data (schema.org JSON-LD and the page text), read once more when it differs, and the page's own times and servings win. Whatever still looks wrong is flagged as **Check this**.
-- **Spoken recipes**: when a caption is short or doesn't say how to cook it, the video's audio is transcribed with your **speech-to-text** entity and used as extra input.
+- **Spoken recipes**: the video's audio is transcribed with your **speech-to-text** entity and used as extra input. Steps the video talks about get their place in it: tap a step to play that part.
 - **Its own language**: a Dutch recipe stays Dutch (or translate everything to English or Dutch in the options).
 - **Instagram without login** works for most posts. Fallbacks: your own cookies (optional), then the page's caption and cover photo.
 
@@ -15,7 +15,7 @@ Home Assistant does the work in the background:
 
 - **Library**: artwork grid with filter chips (course, protein, cuisine, extra), search on titles, tags and ingredients ("tofu, spinach, rice" finds what you can make with them), favourites and ratings.
 - **Playlists**: Shuffle (swipe through random meals, and clean out what you'll never cook), This week (kept for 7 days), Not tried yet, Been a while, and your own collections.
-- **Recipe page**: video or photo on top (tap to play, hold the sides for 2x forward or back, pull down for full screen), ingredients and steps you can tick off, servings stepper, metric or original units, amounts shown in the steps, timers, tips, "Cooked it" log.
+- **Recipe page**: video or photo on top (tap to play, hold the sides for 2x forward or back, pull down for full screen), ingredients you can tick off, steps you cross off with a swipe to the right, servings stepper, metric or original units, amounts shown in the steps, timers, tips, "Cooked it" log.
 - **Landscape** (kitchen screen, laptop, phone on its side): the recipe on the left, the video or the ingredients fixed on the right.
 - **Editing**: one typed line per ingredient, drag to reorder, copy sections and steps between recipes; your version and the original are both kept.
 - **Shopping list**: sends the ingredients you still need to a Home Assistant to-do list; pantry staples are listed but not selected.

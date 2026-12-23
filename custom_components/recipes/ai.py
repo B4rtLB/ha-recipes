@@ -77,6 +77,11 @@ in that step's text, copied exactly), "group" (the group's name, or null) and "n
 the ingredient's "name"). Leave it out when the step uses only part of it, when the same \
 ingredient is divided over several steps or over bowls, plates or portions, or when unsure. Only when a step uses part, write \
 that part in the text ("add 1 tbsp of the oil").
+- "said": only when there is a SPEECH TRANSCRIPT: where in the video this step is done or \
+explained. "from" = the first 4-8 words of that part, "to" = its last 4-8 words, both copied \
+exactly from the transcript in its own language, mistakes included, never from the caption. The \
+app looks these words up to play that part of the video. null when the transcript doesn't talk \
+about doing this step (only an intro, chatter, a list of ingredients) or when unsure.
 - "prep": what can be done before step 1 so nothing has to wait while cooking: cutting and \
 grating, mixing a sauce or marinade, marinating, soaking, taking something out of the fridge, \
 preheating. One short line per job, in the order to do them (long waits first). Only jobs that \
@@ -124,7 +129,7 @@ OUTPUT SHAPE
     ]}}
   ],
   "steps": [
-    {{"text": "Add the chicken and simmer.", "timers": [{{"seconds": 600, "label": "Simmer"}}], "tip": null, "alt": false, "label": null, "uses": [{{"as": "chicken", "group": null, "name": "chicken thigh"}}]}}
+    {{"text": "Add the chicken and simmer.", "timers": [{{"seconds": 600, "label": "Simmer"}}], "tip": null, "alt": false, "label": null, "uses": [{{"as": "chicken", "group": null, "name": "chicken thigh"}}], "said": {{"from": "string", "to": "string"}} or null}}
   ],
   "prep": [{{"text": "Dice the chicken.", "uses": [{{"as": "chicken", "group": null, "name": "chicken thigh"}}]}}],
   "tags": ["<tag from the list>"],
@@ -327,6 +332,8 @@ def normalize(data: dict[str, Any]) -> dict[str, Any]:
             cleaned["alt"] = True
         if uses := edit.clean_uses(step.get("uses")):
             cleaned["uses"] = uses
+        if isinstance(step.get("said"), dict):
+            cleaned["said"] = step["said"]  # for moments.place, which turns it into a place in the video
         steps.append(cleaned)
 
     # A name only means something on a switch between two ways.

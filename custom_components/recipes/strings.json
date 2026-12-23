@@ -6,12 +6,12 @@
     "step": {
       "user": {
         "title": "Recipes",
-        "description": "Recipes are read with an AI Task entity. Short social media captions are completed with a speech-to-text transcript of the video.",
+        "description": "Recipes are read with an AI Task entity. Videos are listened to with speech-to-text, which completes short captions and links steps to the video.",
         "data": {
           "ai_task_entity": "AI Task entity",
           "stt_entity": "Speech-to-text entity (for video audio)",
           "language": "Recipe language",
-          "transcribe": "Transcribe video audio when the caption is short",
+          "transcribe": "Listen to videos (speech-to-text)",
           "notify_service": "Notify when a recipe is ready (notify entity like notify.barts_iphone, or a notify action)",
           "todo_entity": "Shopping list (to-do list for ingredients)"
         }
@@ -27,7 +27,7 @@
           "ai_task_entity": "AI Task entity",
           "stt_entity": "Speech-to-text entity (for video audio)",
           "language": "Recipe language",
-          "transcribe": "Transcribe video audio when the caption is short",
+          "transcribe": "Listen to videos (speech-to-text)",
           "notify_service": "Notify when a recipe is ready (notify entity like notify.barts_iphone, or a notify action)",
           "todo_entity": "Shopping list (to-do list for ingredients)"
         }

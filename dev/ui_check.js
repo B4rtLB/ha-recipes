@@ -590,6 +590,29 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
     line: getComputedStyle(e.querySelector('p')).textDecorationLine, seg: getComputedStyle(e.querySelector('.seg')).display }));
   ok(folded.done && folded.h < 60 && folded.h < openHeight && folded.line === 'line-through' && folded.seg === 'none', `a crossed-off step folds up ${openHeight} to ${folded.h}`);
   await shot('28b-steps-done');
+  // a tap on a crossed-off step opens it again; swiping right crosses off, a short swipe or a scroll doesn't
+  const step1 = '.steps .step:first-child';
+  const isDone = () => page.$eval(step1, (e) => e.classList.contains('done'));
+  await page.click(step1 + ' p');
+  await page.waitForTimeout(350);
+  ok(!(await isDone()), 'a tap on a crossed-off step opens it again');
+  await page.click(step1 + ' p');
+  await page.waitForTimeout(100);
+  ok(!(await isDone()) && await page.$eval(step1, (e) => e.classList.contains('nudge')), 'a step without a place in the video: a tap shows how to swipe');
+  await page.waitForTimeout(600);
+  const spot = await page.$eval(step1 + ' p', (e) => { const b = e.getBoundingClientRect(); return { x: b.left + 20, y: b.top + 14 }; });
+  await swipe(spot.x, spot.x + 50, spot.y, spot.y + 2);
+  await page.waitForTimeout(450);
+  ok(!(await isDone()), 'a short swipe does nothing');
+  await swipe(8, 200, spot.y, spot.y + 2);
+  await page.waitForTimeout(450);
+  ok(!(await isDone()), 'a swipe from the left edge is the iPhone\'s own');
+  await swipe(spot.x, spot.x + 160, spot.y, spot.y + 4);
+  await page.waitForTimeout(450);
+  ok(await isDone(), 'swiping right crosses a step off');
+  await page.click(step1 + ' .num');
+  await page.waitForTimeout(350);
+  ok(!(await isDone()), 'and the number opens it again');
   const here = await page.evaluate(() => location.hash);
   // closing with a slow server: the library is there at once, not the recipe jumped to its top
   const slow = async (route) => { await new Promise((res) => setTimeout(res, 2000)); await route.continue(); };
@@ -1106,6 +1129,69 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   await lp.click('.jump-ings.show');
   await lp.waitForTimeout(900);
   ok((await box(lp, '.ing-block')).t >= 0 && (await box(lp, '.ing-block')).t < 120, 'Ingredients button jumps back up');
+
+  {
+  // a step's part of the video: tap the step, it plays that part and pauses; a tap on the video goes on
+  // (the parts are put in by the page itself: the service worker's requests can't be intercepted)
+  const withClips = (id) => {
+    const real = window.fetch;
+    window.fetch = async (...args) => {
+      const res = await real(...args);
+      if (new URL(args[0]?.url || args[0], location.href).pathname !== '/api/recipes/' + id) return res;
+      const body = await res.json();
+      if (body.steps?.length > 2) { delete body.steps[0].clip; body.steps[1].clip = { start: 1, end: 2.2 }; body.steps[2].clip = { start: 2.5, end: 3.4 }; }
+      return new Response(JSON.stringify(body), { status: res.status, headers: { 'Content-Type': 'application/json' } });
+    };
+  };
+  const film = (p) => p.$eval('#vid', (v) => ({ t: v.currentTime, playing: !v.paused, bottom: Math.round(v.getBoundingClientRect().bottom) }));
+  const paused = (p) => p.waitForFunction(() => document.querySelector('#vid').paused, null, { timeout: 6000 }).then(() => true, () => false);
+  const tp = await ctx.newPage(); // the phone, upright
+  tp.on('pageerror', (e) => errors.push(String(e)));
+  await tp.addInitScript(withClips, videoHash.split('/').pop());
+  await tp.goto('/recipes/' + videoHash);
+  await tp.waitForSelector('.step .at');
+  ok((await tp.$$eval('.step .at', (b) => b.map((x) => x.textContent.trim()))).join() === '0:01,0:03', 'steps in the video show their time, the others none');
+  await tp.waitForTimeout(600);
+  await tp.locator('ol.steps').evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + scrollY - 200));
+  await tp.waitForTimeout(400);
+  const hidden0 = (await film(tp)).bottom;
+  await tp.screenshot({ path: path.join(out, '56-step-times.png') });
+  await tp.tap('.step:nth-child(2) p');
+  await tp.waitForTimeout(700);
+  let now = await film(tp);
+  ok(hidden0 < 0 && now.playing && now.t >= 1 && now.t < 2.3 && await tp.evaluate(() => scrollY) < 5, `a tap on a step jumps to the top and plays its part ${hidden0} ${JSON.stringify(now)}`);
+  ok(await tp.$eval('.step:nth-child(2)', (e) => e.classList.contains('playing')), 'the step that plays is marked');
+  ok(await paused(tp), 'the video pauses at the end of the part');
+  now = await film(tp);
+  ok(now.t >= 2.2 && now.t < 2.8 && !(await tp.$('.step.playing')), `paused at the end, not at the start of the video ${now.t}`);
+  await tp.tap('#hero', { position: { x: 196, y: 250 } });
+  await tp.waitForTimeout(700);
+  const on = await film(tp);
+  ok(on.playing && on.t > now.t + 0.3, `a tap on the video goes on from there ${on.t}`);
+  await tp.close();
+  await lp.addInitScript(withClips, videoHash.split('/').pop());
+  await lp.reload();
+  await lp.waitForSelector('.step .at');
+  await lp.waitForTimeout(700);
+  await lp.locator('.step:nth-child(3)').scrollIntoViewIfNeeded();
+  await lp.waitForTimeout(300);
+  const wasY = await lp.evaluate(() => scrollY);
+  await lp.click('.step:nth-child(3) .at');
+  await lp.waitForTimeout(400);
+  now = await film(lp);
+  ok(now.playing && now.t >= 2.5 && Math.abs(await lp.evaluate(() => scrollY) - wasY) < 2, `landscape: plays without scrolling ${JSON.stringify(now)}`);
+  await lp.screenshot({ path: path.join(out, '57-landscape-step.png') });
+  ok(await paused(lp), 'and pauses there too');
+  const drag = await lp.$eval('.step:nth-child(1) p', (e) => { const b = e.getBoundingClientRect(); return { x: b.left + 30, y: b.top + 12 }; });
+  await lp.mouse.move(drag.x, drag.y);
+  await lp.mouse.down();
+  await lp.mouse.move(drag.x + 75, drag.y + 2, { steps: 6 });
+  await lp.screenshot({ path: path.join(out, '58-landscape-swipe.png') });
+  await lp.mouse.move(drag.x + 150, drag.y + 3, { steps: 6 });
+  await lp.mouse.up();
+  await lp.waitForTimeout(400);
+  ok(await lp.$eval('.step:nth-child(1)', (e) => e.classList.contains('done')), 'the mouse can swipe a step as well');
+  }
 
   // Get ready first: a pop-up with ticks, above step 1, amounts follow the servings
   await lp.click('[data-act="prep"]');

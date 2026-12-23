@@ -31,7 +31,7 @@ window.RecipeEditor = (env) => {
   const newItem = (was = null) => ({ k: key(), was, line: was ? lineOf(was) : "", read: was });
   const newStep = (s = {}) => ({
     k: key(), text: s.text || "", tip: s.tip || "", label: s.label || "", alt: !!s.alt,
-    timers: (s.timers || []).map((t) => ({ ...t })), manual: !!s.manual_timers, auto: false, uses: s.uses || [],
+    timers: (s.timers || []).map((t) => ({ ...t })), manual: !!s.manual_timers, auto: false, uses: s.uses || [], clip: s.clip,
     orig: { text: s.text || "", timers: (s.timers || []).map((t) => ({ ...t })) },
   });
 
@@ -53,7 +53,7 @@ window.RecipeEditor = (env) => {
       })).filter((g) => g.items.length),
       steps: d.steps.filter((s) => s.text.trim()).map((s) => ({
         text: s.text.trim(), tip: s.tip.trim(), label: s.label.trim(), alt: s.alt,
-        manual_timers: s.manual, uses: s.uses, ...(s.auto ? {} : { timers: s.timers }),
+        manual_timers: s.manual, uses: s.uses, clip: s.clip, ...(s.auto ? {} : { timers: s.timers }),
       })),
     };
   }
@@ -388,6 +388,7 @@ window.RecipeEditor = (env) => {
         $$("[data-ps].done", sh).forEach((li) => stepBlocks[li.dataset.ps].forEach((s) => {
           const step = newStep(s);
           step.manual = true; // keep its timers as they are
+          delete step.clip; // that is a moment in the other recipe's video
           draft.steps.push(step);
           added.push(step.k);
         }));

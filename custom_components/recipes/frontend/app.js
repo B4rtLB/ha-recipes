@@ -1362,6 +1362,7 @@ function openShoppingSheet(r) {
 
 function stepsHTML(r) {
   const picked = store.get("alt." + r.id, {});
+  const clipOf = (s) => (r.video_url && s.clip) || null;
   const texts = stepTexts(r, r.servings ? store.get("servings." + r.id, r.servings) / r.servings : 1, unitsMode(r));
   const stepBody = (s, n) => `<p>${texts.get(s)}</p>
       ${(s.timers || []).length ? `<div class="timers">${s.timers.map((t) =>
@@ -1372,11 +1373,14 @@ function stepsHTML(r) {
   return `<ol class="steps">${blocks.map((b, i) => {
     const key = keys[i];
     const pick = Math.min(picked[key] || 0, b.length - 1);
-    return `<li class="step ${state.stepsDone.has(key) ? "done" : ""}" data-step="${esc(key)}">
-      <span class="num"><span>${i + 1}</span>${I.check}</span>
+    const done = state.stepsDone.has(key), clip = clipOf(b[pick]);
+    return `<li class="step ${done ? "done" : ""}" data-step="${esc(key)}"${clip ? ` data-clip="${clip.start},${clip.end}"` : ""}>
+      <div class="under" aria-hidden="true">${I.check}</div><div class="step-row">
+      <div class="side"><button class="num" aria-label="Cross off step ${i + 1}" aria-pressed="${done}"><span>${i + 1}</span>${I.check}</button>
+      ${clip ? `<button class="at" aria-label="Play step ${i + 1} in the video, from ${clock(clip.start)}">${I.play}${clock(clip.start)}</button>` : ""}</div>
       <div class="body">${b.length > 1 ? `<div class="seg" role="group" aria-label="Ways to do step ${i + 1}">${b.map((s, j) =>
         `<button class="${j === pick ? "on" : ""}" data-alt="${j}" aria-pressed="${j === pick}">${esc(s.label || "Option " + "ABCDEFGH"[j % 8])}</button>`).join("")}</div>` : ""}
-      ${stepBody(b[pick], i + 1)}</div></li>`;
+      ${stepBody(b[pick], i + 1)}</div></div></li>`;
   }).join("")}</ol>`;
 }
 
@@ -1620,14 +1624,25 @@ function bindDetail(r) {
   });
 
   // the amounts in the steps follow the servings and the units
+  const tickStep = (li) => {
+    const from = li.offsetHeight;
+    const done = li.classList.toggle("done");
+    li.querySelector(".num").setAttribute("aria-pressed", done);
+    done ? state.stepsDone.add(li.dataset.step) : state.stepsDone.delete(li.dataset.step);
+    if (!reducedMotion())
+      li.animate([{ height: from + "px" }, { height: li.offsetHeight + "px" }], { duration: 260, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+    navigator.vibrate?.(8);
+  };
   const redrawSteps = () => { const list = $("ol.steps"); if (list) { list.outerHTML = stepsHTML(r); bindSteps(); } };
 
   // steps + timers (one handler on the list: it is redrawn when another way is picked)
   const bindSteps = () => {
     const list = $("ol.steps");
-    if (list) list.onclick = (e) => {
+    if (!list) return;
+    const swiped = swipeSteps(list, tickStep);
+    list.onclick = (e) => {
       const li = e.target.closest("li.step");
-      if (!li) return;
+      if (!li || swiped()) return;
       const timer = e.target.closest(".timer-chip");
       if (timer) return Timers.start(Number(timer.dataset.timer), timer.dataset.label, r);
       const alt = e.target.closest("[data-alt]");
@@ -1636,12 +1651,12 @@ function bindDetail(r) {
         list.outerHTML = stepsHTML(r);
         return bindSteps();
       }
-      const from = li.offsetHeight;
-      const done = li.classList.toggle("done");
-      done ? state.stepsDone.add(li.dataset.step) : state.stepsDone.delete(li.dataset.step);
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
-        li.animate([{ height: from + "px" }, { height: li.offsetHeight + "px" }], { duration: 260, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
-      navigator.vibrate?.(8);
+      if (e.target.closest(".num") || li.classList.contains("done")) return tickStep(li);
+      if (li.dataset.clip && Clip.play) {
+        const [start, end] = li.dataset.clip.split(",").map(Number);
+        return Clip.play({ start, end, key: li.dataset.step });
+      }
+      nudgeStep(li);
     };
   };
   bindSteps();
@@ -1660,7 +1675,64 @@ function bindDetail(r) {
   if (r.video_url) setupVideo();
 }
 
+// ------------------------------------------------------------------ steps: swipe right to cross off
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// Not in a shuffle session (there a sideways swipe is the next recipe) and not from the left edge
+// (the iPhone's own swipe back). Returns: was the click that is coming in the end of a swipe?
+function swipeSteps(list, tick) {
+  const FAR = 80, EDGE = 24;
+  let s = null, swiped = false;
+  list.addEventListener("pointerdown", (e) => {
+    swiped = false;
+    const li = e.target.closest("li.step");
+    if (!li || !e.isPrimary || e.button > 0 || state.shuffle || (e.pointerType === "touch" && e.clientX < EDGE)) return;
+    s = { li, slide: $(".step-row", li), id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, on: false };
+  });
+  list.addEventListener("pointermove", (e) => {
+    if (!s || e.pointerId !== s.id) return;
+    if (e.pointerType === "mouse" && !e.buttons) { finish(false); return; } // released outside the list
+    const dx = e.clientX - s.x, dy = Math.abs(e.clientY - s.y);
+    if (!s.on) {
+      if (dy > 10 && dy > Math.abs(dx)) { s = null; return; } // scrolling
+      if (dx < 10 || dx < dy * 1.6) return;
+      s.on = Swipe.horizontal = true;
+      s.li.classList.add("moving");
+      list.setPointerCapture(e.pointerId);
+    }
+    s.dx = Math.max(0, dx);
+    const far = s.dx > FAR;
+    if (far !== s.li.classList.contains("far")) { s.li.classList.toggle("far", far); if (far) navigator.vibrate?.(8); }
+    s.slide.style.transform = `translateX(${far ? FAR + (s.dx - FAR) * 0.35 : s.dx}px)`;
+  });
+  const finish = (go) => {
+    const p = s;
+    s = null;
+    if (!p?.on) return;
+    swiped = true;
+    Swipe.horizontal = false;
+    p.li.classList.remove("moving", "far");
+    p.slide.style.transform = "";
+    if (go && p.dx > FAR) tick(p.li);
+  };
+  list.addEventListener("pointerup", (e) => { if (e.pointerId === s?.id) finish(true); });
+  list.addEventListener("pointercancel", (e) => { if (e.pointerId === s?.id) finish(false); });
+  return () => { const was = swiped; swiped = false; return was; };
+}
+
+// A tap on a step without a place in the video: show how to cross it off.
+function nudgeStep(li) {
+  if (state.shuffle) return toast("Tap the number to cross off a step");
+  if (reducedMotion()) return toast("Swipe right to cross off a step");
+  li.classList.remove("nudge");
+  void li.offsetWidth;
+  li.classList.add("nudge");
+  $(".step-row", li).addEventListener("animationend", () => li.classList.remove("nudge"), { once: true });
+}
+
 // ------------------------------------------------------------------ video
+const Clip = { play: null }; // plays one step's part of the open recipe's video (setupVideo)
+
 function setupVideo() {
   const hero = $("#hero"), vid = $("#vid"), mute = $("#mute"), fill = $("#fill"), scrub = $("#scrub");
   const full = $("#full"), hint = $("#pullhint"), vtime = $("#vtime");
@@ -1668,16 +1740,39 @@ function setupVideo() {
   // While rewinding the video is paused underneath, but still counts as playing.
   const sync = () => { if (!hero.classList.contains("rewinding")) hero.classList.toggle("playing", !vid.paused && !vid.ended); };
   const play = () => { hero.classList.add("started"); vid.play().catch(() => {}); };
+
+  // ---- a step's part: tap a step and the video plays it, then pauses. Tapping the video goes on from there.
+  let clip = null, arriving = 0;
+  const markClip = () => $$("li.step").forEach((li) => li.classList.toggle("playing", !!clip && li.dataset.step === clip.key));
+  const endClip = () => { if (clip) { clip = null; markClip(); } };
+  const inView = () => LANDSCAPE.matches || hero.getBoundingClientRect().bottom >= hero.offsetHeight * 0.35;
+  vid.addEventListener("loadedmetadata", () => { if (clip) vid.currentTime = clip.start; });
+  Clip.play = (part) => {
+    release(false);
+    clip = part;
+    markClip();
+    if (vid.readyState >= 1) vid.currentTime = part.start; // else as soon as the length is known
+    play(); // inside the tap, or iOS refuses
+    if (LANDSCAPE.matches || window.scrollY <= 0) return;
+    // the video is still off screen while the page scrolls up: don't pause it for that
+    clearTimeout(arriving);
+    arriving = setTimeout(() => { arriving = 0; if (!inView()) { endClip(); vid.pause(); } }, 1500);
+    window.scrollTo({ top: 0, behavior: reducedMotion() ? "auto" : "smooth" });
+  };
+  detailCleanup.push(() => { Clip.play = null; clip = null; clearTimeout(arriving); Swipe.horizontal = false; });
+
   // No play button: tap the video (or its poster) to play / pause.
   let held = false; // the press that is ending was a hold, not a tap
   hero.addEventListener("click", (e) => {
     if (e.target.closest(".video-ui, .pull-hint")) return;
     if (held) { held = false; return; }
+    endClip(); // from here on it is just the video
     vid.paused ? play() : vid.pause();
   });
   vid.onplay = sync; vid.onpause = sync;
-  vid.onended = () => { release(false); vid.currentTime = 0; sync(); };
+  vid.onended = () => { release(false); endClip(); vid.currentTime = 0; sync(); };
   vid.ontimeupdate = () => {
+    if (clip && !vid.seeking && vid.currentTime >= clip.end) { endClip(); vid.pause(); }
     if (!vid.duration) return;
     fill.style.width = (vid.currentTime / vid.duration) * 100 + "%";
     if (vtime) vtime.textContent = clock(Math.max(0, vid.duration - vid.currentTime));
@@ -1689,7 +1784,7 @@ function setupVideo() {
     const p = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
     if (vid.duration) { vid.currentTime = p * vid.duration; fill.style.width = p * 100 + "%"; }
   };
-  scrub.onpointerdown = (e) => { e.stopPropagation(); scrub.setPointerCapture(e.pointerId); scrub.classList.add("active"); seek(e.clientX); };
+  scrub.onpointerdown = (e) => { e.stopPropagation(); endClip(); scrub.setPointerCapture(e.pointerId); scrub.classList.add("active"); seek(e.clientX); };
   scrub.onpointermove = (e) => { if (scrub.classList.contains("active")) seek(e.clientX); };
   scrub.onpointerup = () => scrub.classList.remove("active");
   scrub.onclick = (e) => e.stopPropagation();
@@ -1729,6 +1824,7 @@ function setupVideo() {
   const engage = () => {
     const p = press;
     if (!p || vid.paused || vid.ended || ScrollLock.on || Swipe.horizontal) return;
+    endClip();
     p.on = held = Hold.active = true;
     p.muted = vid.muted; p.rate = vid.playbackRate;
     hero.classList.add("holding");
@@ -1778,8 +1874,9 @@ function setupVideo() {
 
   // Pause when scrolled away; never auto-resume (the user decides).
   const io = new IntersectionObserver(([entry]) => {
-    if (entry.intersectionRatio >= 0.35) return;
+    if (entry.intersectionRatio >= 0.35 || arriving) return;
     release(false);
+    endClip();
     if (!vid.paused) vid.pause();
   }, { threshold: [0, 0.35, 1] });
   io.observe(hero);
@@ -2231,7 +2328,7 @@ async function openSettingsSheet() {
     ${info.is_admin && info.options ? `<div class="sub-h">Reading recipes</div>
       ${select("ai_task_entity", "AI Task", "Automatic")}
       ${select("language", "Recipe language")}
-      <label class="opt row"><span>Listen to videos<small>Speech-to-text when the caption is short</small></span>
+      <label class="opt row"><span>Listen to videos<small>Speech-to-text: completes the recipe and links steps to the video</small></span>
         <button class="switch" role="switch" data-opt-toggle="transcribe" aria-checked="${!!opts.transcribe}" aria-label="Listen to videos"></button></label>
       ${select("stt_entity", "Speech-to-text", "Automatic")}
       <div class="sub-h">Shopping and notifications</div>
