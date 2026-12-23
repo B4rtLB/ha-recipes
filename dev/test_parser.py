@@ -194,8 +194,31 @@ def read_cases():
         [[None, None, None], ["Oven", None, "Turn once."], ["Air fryer", True, None], [None, None, None]]
     yield "a read recipe can be saved by the editor", edit.clean_steps(steps), steps
     prompt = ai.build_prompt("x", "en")
-    yield "no example tags for the model to copy", bool(re.search(r'"tags": \["[A-Z]', prompt)), False
+    yield "no example tags for the model to copy", bool(re.search(r'"tags":\s*\["[A-Z]', prompt)), False
     yield "the prompt asks for them", [w in prompt for w in ('"tip"', '"alt"', '"label"', "{{")], [True, True, True, False]
+    shape = prompt.split("OUTPUT SHAPE", 1)[1].split("If the source contains no recipe", 1)[0]
+    examples = [line for line in shape.splitlines() if line.startswith("{")]
+    yield "the examples of the answer are valid, on one line and without empty fields", \
+        [json.dumps(json.loads(line), ensure_ascii=False, separators=(",", ":")) == line and "null" not in line for line in examples], [True] * 3
+    # leaving out the empty fields (half of a long answer) must not change what is read
+    item = {"qty": None, "qty_max": None, "unit": None, "name": "eggs", "note": None, "original": None, "source_line": None}
+    step = {"text": "Whisk.", "timers": [], "tip": None, "alt": False, "label": None, "uses": [], "said": None}
+    full = {
+        "recipe_found": True, "title": "Cake", "description": None, "servings": None, "servings_text": None, "prep_min": None,
+        "cook_min": None, "total_min": None, "estimated": False, "tags": [], "prep": [], "source_notes": None,
+        "ingredient_groups": [{"name": None, "items": [
+            item, {**item, "qty": 200, "unit": "g", "name": "flour", "source_line": "200 g flour"}]}],
+        "steps": [step, {**step, "text": "Add the flour.", "uses": [{"as": "flour", "group": None, "name": "flour"}]},
+                  {**step, "text": "Bake 20 min.", "label": "Oven"}, {**step, "text": "Fry 15 min.", "label": "Air fryer", "alt": True}],
+    }
+
+    def filled(value):
+        if isinstance(value, dict):
+            return {k: filled(v) for k, v in value.items() if v not in (None, False, "", [])}
+        return [filled(v) for v in value] if isinstance(value, list) else value
+
+    yield "an answer without empty fields reads the same", \
+        ai.normalize(ai.parse_json(json.dumps(filled(full), separators=(",", ":")))), ai.normalize(ai.parse_json(json.dumps(full, indent=2)))
     own = ai.build_prompt("x", "source")
     yield "the recipe's own language: no translating", ["never translate" in own, "translate if" in own, "Starter" in own], [True, False, True]
     yield "a language setting still translates", ["Write all text in Dutch" in ai.build_prompt("x", "nl"), "never translate" in prompt], [True, False]

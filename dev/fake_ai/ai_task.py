@@ -2,6 +2,13 @@ import json, re, uuid
 from homeassistant.components.ai_task import AITaskEntity, AITaskEntityFeature, GenDataTaskResult
 async def async_setup_entry(hass, entry, add):
     add([FakeAI(hass)])
+def _filled(value):
+    """As the prompt asks: without empty fields."""
+    if isinstance(value, dict):
+        return {k: _filled(v) for k, v in value.items() if v not in (None, False, "", [])}
+    return [_filled(v) for v in value] if isinstance(value, list) else value
+
+
 class FakeAI(AITaskEntity):
     _attr_name = "Fake AI"
     _attr_unique_id = "fake_ai_task"
@@ -32,4 +39,4 @@ class FakeAI(AITaskEntity):
           "prep": [{"text": "Cut the chicken thighs into pieces.", "uses": [{"as": "chicken thighs", "group": None, "name": "chicken thighs"}]},
                    {"text": "Finely chop the garlic."}],
           "tags": ["Main", "Chicken", "#Asian", "Bogus"], "source_notes": None}
-        return GenDataTaskResult(conversation_id=str(uuid.uuid4()), data="```json\n" + json.dumps(data) + "\n```")
+        return GenDataTaskResult(conversation_id=str(uuid.uuid4()), data=json.dumps(_filled(data), ensure_ascii=False, separators=(",", ":")))

@@ -113,28 +113,24 @@ chorizo are Pork); Vegetarian only when there is no meat or fish at all. Cuisine
 dish comes from, not the language or country of the website.
 
 OUTPUT SHAPE
-{{
-  "recipe_found": true,
-  "title": "string",
-  "description": "string or null",
-  "servings": number or null,
-  "servings_text": "string or null (e.g. '12 cookies')",
-  "prep_min": number or null,
-  "cook_min": number or null,
-  "total_min": number or null,
-  "estimated": false,
-  "ingredient_groups": [
-    {{"name": null, "items": [
-      {{"qty": 200, "qty_max": null, "unit": "g", "name": "chicken thigh", "note": "boneless, diced", "original": "7 oz", "source_line": "7 oz boneless chicken thigh, diced"}}
-    ]}}
-  ],
-  "steps": [
-    {{"text": "Add the chicken and simmer.", "timers": [{{"seconds": 600, "label": "Simmer"}}], "tip": null, "alt": false, "label": null, "uses": [{{"as": "chicken", "group": null, "name": "chicken thigh"}}], "said": {{"from": "string", "to": "string"}} or null}}
-  ],
-  "prep": [{{"text": "Dice the chicken.", "uses": [{{"as": "chicken", "group": null, "name": "chicken thigh"}}]}}],
-  "tags": ["<tag from the list>"],
-  "source_notes": "string or null (general tips and variations from the source worth keeping)"
-}}
+Write the JSON on ONE line, without line breaks, indentation or spaces between the parts, and \
+leave out every field that would be null, false, "" or []: where a rule above says null, false or \
+an empty list, don't write the field at all. Long answers are cut off, so this matters. It is only about \
+empty fields: never leave out or shorten an ingredient, amount, source_line, step, uses or said to save space.
+The shape:
+{{"recipe_found":true,"title":"string","description":"string","servings":4,"prep_min":10,\
+"cook_min":20,"total_min":30,"ingredient_groups":[{{"name":"Sauce","items":[{{"qty":200,"unit":"g",\
+"name":"chicken thigh","note":"boneless, diced","original":"7 oz","source_line":"7 oz boneless \
+chicken thigh, diced"}}]}}],"steps":[{{"text":"Add the chicken and simmer.","timers":[{{"seconds":600,\
+"label":"Simmer"}}],"tip":"string","uses":[{{"as":"chicken","group":"Sauce","name":"chicken thigh"}}],\
+"said":{{"from":"string","to":"string"}}}}],"prep":[{{"text":"Dice the chicken.","uses":[{{"as":\
+"chicken","group":"Sauce","name":"chicken thigh"}}]}}],"tags":["<tag from the list>"],\
+"source_notes":"general tips and variations from the source worth keeping"}}
+Only when they apply: "servings_text":"12 cookies" and "estimated":true next to "servings", \
+"qty_max":3 next to "qty", "label":"Oven" and "alt":true in a step.
+A plain ingredient and a plain step are only this:
+{{"qty":2,"name":"eggs","source_line":"2 eggs"}}
+{{"text":"Whisk until smooth."}}
 
 If the source contains no recipe at all, return {{"recipe_found": false, "title": "short \
 description of what the source is"}}.
