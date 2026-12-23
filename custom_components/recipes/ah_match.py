@@ -67,7 +67,8 @@ def lines(recipe: dict[str, Any], wanted: Any, servings: Any, updated: Any) -> l
     """The ticked ingredients with their amount for the chosen servings.
 
     ``wanted`` is [{"i": place in the whole list, "name"}] of the recipe as it was at ``updated``;
-    RecipeChanged when that is not the recipe we have, ValueError for a bad request. Amounts "per bowl" count once per serving, instead of the normal
+    RecipeChanged when that is not the recipe we have, ValueError for a bad request. Amounts "per bowl" (the group's name or the
+    ingredient's note) count once per serving, instead of the normal
     servings factor.
     """
     flat = [(g.get("name"), item) for g in recipe.get("ingredient_groups") or [] for item in g.get("items") or []]
@@ -89,7 +90,7 @@ def lines(recipe: dict[str, Any], wanted: Any, servings: Any, updated: Any) -> l
         if flat[i][1].get("name") != want["name"]:
             raise RecipeChanged
         group, item = flat[i]
-        per_portion = bool(_PER_PORTION.search(group or ""))
+        per_portion = any(_PER_PORTION.search(text or "") for text in (group, item.get("note")))
         factor = (chosen or 1) if per_portion else (chosen / base if base else 1)
         qty = item.get("qty_max") or item.get("qty") or None
         out.append({

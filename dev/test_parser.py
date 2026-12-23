@@ -911,6 +911,9 @@ def ah_cases():
     yield "ah amount: the top of a range", used(item("onion", 2, qty_max=3))[0]["qty"], 3
     for name in ("Per bowl", "per kom", "Per person", "Topping (per portion)", "Per persoon"):
         yield f"ah amount: {name} counts per serving, once", [used(item("noodles", 100, "g"), servings=6, group=name)[0][k] for k in ("qty", "per_portion")], [600, 6]
+    noted = item("noedels", 75, "g", qty_max=100, note="per persoon")
+    yield "ah amount: per persoon in the note", [[x["qty"], x["per_portion"]] for x in (used(noted, group="Overig")[0], used(noted, servings=2, group="Per kom")[0])], [[400, 4], [200, 2]]
+    yield "ah amount: another note", used(item("rice", 200, "g", note="persoonlijk favoriet"), servings=6)[0]["per_portion"], None
     yield "ah amount: super bowl is no portion", used(item("noodles", 100, "g"), servings=8, group="Super bowl")[0]["qty"], 200
     yield "ah amount: no servings", [used(item("rice", 200, "g"), servings=None, base=None)[0]["qty"],
                                      bool(used(item("rice", 200, "g"), servings=None, base=None, group="per bowl")[0]["warn"])], [200, True]

@@ -1373,14 +1373,11 @@ function openShoppingSheet(r) {
 // >>> ah link (dev/test_amounts.js runs this block)
 // Undocumented: opens "My list" at Albert Heijn with these products, p=<product id>:<packs>.
 const AH_LIST_PATH = "/mijnlijst/add-multiple";
-// On iOS the AH app takes over that path and ignores the products; with a double slash the link
-// should stay in the browser.
-function ahListUrl(products, ios) {
-  const path = ios ? AH_LIST_PATH.replace("/add-", "//add-") : AH_LIST_PATH;
-  return `https://www.ah.nl${path}?` + products.filter((p) => p.packs > 0).map((p) => `p=${p.id}:${p.packs}`).join("&");
+// On an iPhone with the AH app it opens the app, which adds the products; else the website.
+function ahListUrl(products) {
+  return `https://www.ah.nl${AH_LIST_PATH}?` + products.filter((p) => p.packs > 0).map((p) => `p=${p.id}:${p.packs}`).join("&");
 }
 // <<< ah link
-const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const euro = (n) => "€ " + n.toFixed(2).replace(".", ",");
 const AH_STAGE = { products: "Getting the AH products…", words: "Searching for your ingredients…", choose: "Choosing products…" };
 const AH_WHY = { not_at_ah: "Not at AH", none: "No product found", choose: "Choose a product" };
@@ -1446,7 +1443,7 @@ function openAhProducts(sh, r, rows, factor, units) {
         <div class="actions"><button class="btn plain press" data-a="rest">Add ${data.missing.length === 1 ? "this" : `these ${data.missing.length}`} to Home Assistant list</button></div>` : ""}
       ${chosen.length ? `<div class="ah-total"><span>Estimated total</span><b>${euro(total)}</b></div>
         <p class="ah-date">${unpriced ? `${unpriced} without a price. ` : ""}Products and prices downloaded on ${esc(day)}</p>
-        <div class="actions stack"><a class="btn primary press ${buy.length ? "" : "off"}" id="ah-open" target="_blank" rel="noopener"${buy.length ? ` href="${esc(ahListUrl(buy, IS_IOS))}"` : ' aria-disabled="true"'}>Open in Albert Heijn</a>
+        <div class="actions stack"><a class="btn primary press ${buy.length ? "" : "off"}" id="ah-open" target="_blank" rel="noopener"${buy.length ? ` href="${esc(ahListUrl(buy))}"` : ' aria-disabled="true"'}>Open in Albert Heijn</a>
         <button class="btn plain press" data-a="copy" ${buy.length ? "" : "disabled"}>${I.copy}Copy link</button></div>
         <p class="hint ah-note">The link asks Albert Heijn to put these on your list. Check there that they arrived.</p>` : ""}`;
     $('[data-a="back"]', box).onclick = toFirst;
@@ -1463,7 +1460,7 @@ function openAhProducts(sh, r, rows, factor, units) {
     });
     $$('[data-a="find"]', box).forEach((b) => b.onclick = () => pick([Number(b.dataset.i)], null));
     $('[data-a="copy"]', box)?.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(ahListUrl(buy, IS_IOS)); toast("Link copied"); } catch { toast("Couldn't copy the link"); }
+      try { await navigator.clipboard.writeText(ahListUrl(buy)); toast("Link copied"); } catch { toast("Couldn't copy the link"); }
     });
     $('[data-a="rest"]', box)?.addEventListener("click", async (e) => {
       const b = e.currentTarget, items = data.missing.map((m) => byLine.get(m.i).text);

@@ -1025,7 +1025,7 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   const item = (name) => page.locator('#ah .ah-item', { hasText: name }).first();
   const href = () => page.$eval('#ah-open', (a) => [a.getAttribute('href'), a.target, a.rel]);
   const [url0, target, rel] = await href();
-  ok(/^https:\/\/www\.ah\.nl\/mijnlijst\/\/add-multiple\?p=\d+:\d+(&p=\d+:\d+)+$/.test(url0) && target === '_blank' && rel === 'noopener', `AH: a real link, double slash on iOS ${url0}`);
+  ok(/^https:\/\/www\.ah\.nl\/mijnlijst\/add-multiple\?p=\d+:\d+(&p=\d+:\d+)+$/.test(url0) && target === '_blank' && rel === 'noopener', `AH: a real link ${url0}`);
   ok((await item('Verse noedels').textContent()).includes('100 g fresh noodles × 4 servings'), 'AH: per bowl counts per serving');
   ok((await item('Peterselie').textContent()).includes('Check is this the right product?'), 'AH: a substitute says Check');
   ok((await item('unicorn').textContent()).includes('No product found'), 'AH: without a product, apart');
@@ -1059,7 +1059,7 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   await page.unroute('**/shopping');
   await page.click('[data-a="back"]');
   ok((await page.$$eval('#shop .ing:not(.done) .txt', (l) => l.map((x) => x.textContent))).join(';') === '1 tsp chili flakes;1 tsp salt', 'AH: back keeps the ticks');
-  // landscape, and not iOS: the normal path
+  // landscape, on another device
   const wide = await browser.newContext({ viewport: { width: 1180, height: 760 }, colorScheme: 'dark', baseURL: BASE });
   await wide.route(/ah\.nl/, (route) => { fails.push('ah.nl was opened'); route.abort(); });
   await wide.addInitScript((r) => localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })), refresh);
@@ -1073,7 +1073,7 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   await wp.waitForSelector('#ah .ah-item');
   await wp.waitForTimeout(400);
   await wp.screenshot({ path: path.join(out, '62-ah-landscape-products.png') });
-  ok((await wp.$eval('#ah-open', (a) => a.href)).startsWith('https://www.ah.nl/mijnlijst/add-multiple?p='), 'AH: the normal path elsewhere');
+  ok((await wp.$eval('#ah-open', (a) => a.href)).startsWith('https://www.ah.nl/mijnlijst/add-multiple?p='), 'AH: the same link on a laptop');
   ok((await wp.locator('#ah .ah-item', { hasText: 'Kokosmelk light' }).count()) === 1, 'AH: the choice is there on another device');
   await wide.close();
   await api_('/' + fresh.id, 'DELETE');
