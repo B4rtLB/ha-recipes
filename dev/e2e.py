@@ -61,8 +61,14 @@ def stored(rid):
     time.sleep(1.5)  # the Store is written a second after a change
     return json.loads((CONFIG / ".storage" / "recipes.recipes").read_text())["data"]["recipes"][rid]
 sp = stored(pg["id"])
-ok("page_text" not in sp and "image" not in sp["page_jsonld"] and sp["page_jsonld"]["recipeIngredient"] and sp["page_body"].startswith("WEB PAGE TEXT (the same page"),
+ok("input_text" not in sp and "page_jsonld" not in sp and "page_body" not in sp and "amazon" not in sp.get("page_text", ""),
+   f"a page without JSON-LD keeps only its text {sorted(sp)}")
+# F2a the real page with JSON-LD: kept once, as the slim JSON-LD plus the page text next to it
+html = urllib.request.urlopen(FIX + "/p/curry.html").read().decode()
+s, r, _ = req("POST", "/api/recipes", {"url": FIX + "/p/curry.html", "text": html, "force": True}); jl = wait(r["id"]); sp = stored(jl["id"])
+ok(jl["status"] == "ready" and "page_text" not in sp and "image" not in sp["page_jsonld"] and sp["page_jsonld"]["recipeIngredient"] and sp["page_body"].startswith("WEB PAGE TEXT (the same page"),
    f"the page is kept once: slim JSON-LD and the page text {sorted(sp)}")
+req("DELETE", f"/api/recipes/{jl['id']}")
 # F2b a whole page without any link to it is read as a page too, not as a note
 s, r, _ = req("POST", "/api/recipes", {"text": "<!DOCTYPE html><html><body><h1>Plain soup</h1><ul><li>2 cups water</li><li>1 pinch salt</li></ul><p>Boil the water and add the salt.</p>" + "<script>var ads = 1;</script>" * 300 + "</body></html>", "force": True})
 nolink = wait(r["id"]); sn = stored(nolink["id"])
