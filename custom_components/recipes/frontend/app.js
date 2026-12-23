@@ -1343,21 +1343,197 @@ function openShoppingSheet(r) {
   const factor = r.servings ? store.get("servings." + r.id, r.servings) / r.servings : 1;
   const units = unitsMode(r);
   const staples = new Set(r.staple_names || []); // in the pantry: listed, but unticked
-  const rows = [...ingredientRows(r)].map(([it, k], i) => ({ key: String(i), text: ingredientText(it, factor, units), on: !state.ingsDone.has(k) && !staples.has(it.name) }));
-  openSheet(`<h3>Shopping List</h3>
+  const rows = [...ingredientRows(r)].map(([it, k], i) => ({ key: String(i), it, text: ingredientText(it, factor, units), on: !state.ingsDone.has(k) && !staples.has(it.name) }));
+  openSheet(`<div id="shop-pick"><h3>Shopping List</h3>
     <p class="hint">What you ticked off and your pantry staples are not selected. Staples are set in Settings.</p>
     <ul class="ingredients" id="shop">${rows.map((x) => `<li class="ing ${x.on ? "done" : ""}" data-k="${x.key}"><span class="check">${I.check}</span><span class="txt" style="text-decoration:none;color:var(--label)">${esc(x.text)}</span></li>`).join("")}</ul>
-    <div class="actions"><button class="btn primary press" id="shop-go">Add to list</button></div>`,
+    <p class="hint shop-count" id="shop-count"></p>
+    <div class="actions stack"><button class="btn primary press" id="shop-ah">Choose AH products</button>
+    <button class="btn plain press" id="shop-go">Add to Home Assistant list</button></div></div>
+    <div id="ah" class="hidden"></div>`,
   (sh, close) => {
-    const count = () => { const n = $$(".ing.done", sh).length; $("#shop-go", sh).textContent = n ? `Add ${n} item${n === 1 ? "" : "s"}` : "Nothing selected"; $("#shop-go", sh).disabled = !n; };
+    const count = () => {
+      const n = $$("#shop .ing.done", sh).length;
+      $("#shop-count", sh).textContent = n ? `${n} item${n === 1 ? "" : "s"} selected` : "Nothing selected";
+      $("#shop-go", sh).disabled = $("#shop-ah", sh).disabled = !n;
+    };
+    const chosen = () => $$("#shop .ing.done", sh).map((li) => rows.find((x) => x.key === li.dataset.k));
     $("#shop", sh).onclick = (e) => { const li = e.target.closest("[data-k]"); if (li) { li.classList.toggle("done"); count(); } };
     count();
+    $("#shop-ah", sh).onclick = () => openAhProducts(sh, r, chosen(), factor, units);
     $("#shop-go", sh).onclick = async () => {
-      const items = $$(".ing.done", sh).map((li) => rows.find((x) => x.key === li.dataset.k).text);
+      const items = chosen().map((x) => x.text);
       try { const res = await api("/" + r.id + "/shopping", { method: "POST", body: { items } }); close(); toast(`Added ${res.added} to your list`); }
       catch (err) { toast(err.message); }
     };
   });
+}
+
+// ------------------------------------------------------------------ Albert Heijn
+// >>> ah link (dev/test_amounts.js runs this block)
+// Undocumented: opens "My list" at Albert Heijn with these products, p=<product id>:<packs>.
+const AH_LIST_PATH = "/mijnlijst/add-multiple";
+// On iOS the AH app takes over that path and ignores the products; with a double slash the link
+// should stay in the browser.
+function ahListUrl(products, ios) {
+  const path = ios ? AH_LIST_PATH.replace("/add-", "//add-") : AH_LIST_PATH;
+  return `https://www.ah.nl${path}?` + products.filter((p) => p.packs > 0).map((p) => `p=${p.id}:${p.packs}`).join("&");
+}
+// <<< ah link
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const euro = (n) => "€ " + n.toFixed(2).replace(".", ",");
+const AH_STAGE = { products: "Getting the AH products…", words: "Searching for your ingredients…", choose: "Choosing products…" };
+const AH_WHY = { not_at_ah: "Not at AH", none: "No product found", choose: "Choose a product" };
+
+// The second screen of the shopping sheet: a product and a number of packs per ingredient.
+// The server matches and counts (ah.py); the packs you set here are only for this link.
+function openAhProducts(sh, r, rows, factor, units) {
+  const box = $("#ah", sh), first = $("#shop-pick", sh), servings = r.servings ? store.get("servings." + r.id, r.servings) : null;
+  const byLine = new Map(rows.map((x) => [Number(x.key), x]));
+  const mine = new Map(); // packs set with the stepper, by product
+  let data = null, listY = 0;
+  const firstY = sh.scrollTop;
+  const open = () => sh.isConnected && !box.classList.contains("hidden") && box._r === byLine; // not closed, not gone back
+  const head = (title) => `<div class="ah-head"><button class="icon-btn press" data-a="back" aria-label="Back">${I.back}</button><h3>${title}</h3></div>`;
+  const packsOf = (p) => mine.get(p.id) ?? p.packs;
+  // an amount "per bowl" counts for every serving
+  const lineText = (i) => {
+    const line = data.lines.find((l) => l.i === i), x = byLine.get(i);
+    return line.per_portion ? `${ingredientText(x.it, 1, units)} × ${formatQty(line.per_portion, null)} servings` : ingredientText(x.it, factor, units);
+  };
+  const toFirst = () => { box.classList.add("hidden"); box.innerHTML = ""; first.classList.remove("hidden"); sh.scrollTop = firstY; };
+
+  async function load() {
+    const show = (stage) => {
+      box.innerHTML = `${head("Albert Heijn")}<div class="ah-wait" role="status"><span class="spinner"></span>${AH_STAGE[stage] || AH_STAGE.products}</div>`;
+      $('[data-a="back"]', box).onclick = toFirst;
+    };
+    show("products");
+    try {
+      const body = { updated: r.updated, servings, lines: rows.map((x) => ({ i: Number(x.key), name: x.it.name })) };
+      let res;
+      while ((res = await api(`/${r.id}/ah`, { method: "POST", body })).pending) { if (!open()) return; show(res.stage); }
+      if (!open()) return;
+      data = res;
+      products();
+    } catch (err) {
+      if (!open()) return;
+      box.innerHTML = `${head("Albert Heijn")}<p class="hint">${esc(err.message)}</p><div class="actions"><button class="btn plain press" data-a="again">Try again</button></div>`;
+      $('[data-a="back"]', box).onclick = toFirst;
+      $('[data-a="again"]', box).onclick = load;
+    }
+  }
+
+  function products() {
+    const chosen = data.products.map((p) => ({ ...p, packs: packsOf(p) }));
+    const buy = chosen.filter((p) => p.packs > 0);
+    const total = buy.reduce((sum, p) => sum + (p.price || 0) * p.packs, 0), unpriced = buy.filter((p) => p.price == null).length;
+    const day = data.fetched ? new Date(data.fetched).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
+    const row = (p) => {
+      const why = [p.unsure ? "is this the right product?" : "", ...(mine.has(p.id) ? [] : p.check)].filter(Boolean);
+      return `<li class="ah-item ${p.packs ? "" : "off"}" data-p="${p.id}">
+        <button class="ah-main" data-a="pick" aria-label="Change ${esc(p.name)}"><b>${esc(p.name)}</b>
+          <span class="ah-sub">${[p.size, p.price == null ? "no price" : euro(p.price)].filter(Boolean).map(esc).join(" · ")}</span>
+          ${p.lines.map((i) => `<span class="ah-for">${esc(lineText(i))}</span>`).join("")}
+          ${why.length ? `<span class="ah-check"><b>Check</b> ${esc(why.join(" · "))}</span>` : ""}</button>
+        <div class="stepper"><button data-a="less" aria-label="One pack less" ${p.packs ? "" : "disabled"}>${I.minus}</button><span aria-label="Packs">${p.packs}</span><button data-a="more" aria-label="One pack more" ${p.packs < 99 ? "" : "disabled"}>${I.plus}</button></div></li>`;
+    };
+    box.innerHTML = `${head("Albert Heijn")}
+      ${data.ai === "failed" && data.missing.length ? `<p class="hint ah-failed">The AI didn't answer, so nothing was chosen for you. Tap an ingredient to choose from the search results.</p>` : ""}
+      ${chosen.length ? `<ul class="ah-list">${chosen.map(row).join("")}</ul>` : ""}
+      ${data.missing.length ? `<div class="sub-h">Without a product</div>
+        <ul class="ah-list">${data.missing.map((m) => `<li class="ah-item"><button class="ah-main" data-a="find" data-i="${m.i}"><b>${esc(lineText(m.i))}</b><span class="ah-sub">${AH_WHY[m.why]}</span></button></li>`).join("")}</ul>
+        <div class="actions"><button class="btn plain press" data-a="rest">Add ${data.missing.length === 1 ? "this" : `these ${data.missing.length}`} to Home Assistant list</button></div>` : ""}
+      ${chosen.length ? `<div class="ah-total"><span>Estimated total</span><b>${euro(total)}</b></div>
+        <p class="ah-date">${unpriced ? `${unpriced} without a price. ` : ""}Products and prices downloaded on ${esc(day)}</p>
+        <div class="actions stack"><a class="btn primary press ${buy.length ? "" : "off"}" id="ah-open" target="_blank" rel="noopener"${buy.length ? ` href="${esc(ahListUrl(buy, IS_IOS))}"` : ' aria-disabled="true"'}>Open in Albert Heijn</a>
+        <button class="btn plain press" data-a="copy" ${buy.length ? "" : "disabled"}>${I.copy}Copy link</button></div>
+        <p class="hint ah-note">The link asks Albert Heijn to put these on your list. Check there that they arrived.</p>` : ""}`;
+    $('[data-a="back"]', box).onclick = toFirst;
+    $$("[data-p]", box).forEach((li) => {
+      const p = chosen.find((x) => x.id === Number(li.dataset.p));
+      $('[data-a="pick"]', li).onclick = () => pick(p.lines, p.id);
+      for (const [act, by] of [["less", -1], ["more", 1]]) $(`[data-a="${act}"]`, li).onclick = () => {
+        mine.set(p.id, Math.min(99, Math.max(0, p.packs + by)));
+        const y = sh.scrollTop;
+        products();
+        sh.scrollTop = y;
+        $(`[data-p="${p.id}"] [data-a="${act}"]`, box).focus({ preventScroll: true });
+      };
+    });
+    $$('[data-a="find"]', box).forEach((b) => b.onclick = () => pick([Number(b.dataset.i)], null));
+    $('[data-a="copy"]', box)?.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(ahListUrl(buy, IS_IOS)); toast("Link copied"); } catch { toast("Couldn't copy the link"); }
+    });
+    $('[data-a="rest"]', box)?.addEventListener("click", async (e) => {
+      const b = e.currentTarget, items = data.missing.map((m) => byLine.get(m.i).text);
+      b.disabled = true;
+      try { const res = await api(`/${r.id}/shopping`, { method: "POST", body: { items } }); toast(`Added ${res.added} to your list`); b.textContent = "Added to Home Assistant list"; }
+      catch (err) { toast(err.message); b.disabled = false; }
+    });
+  }
+
+  // Another product: the shortlist first, or search. The choice is remembered for the household.
+  function pick(lines, current) {
+    listY = sh.scrollTop;
+    const groups = new Map(); // two different ingredients can share a product: say which one changes
+    lines.forEach((i) => { const { key } = data.lines.find((l) => l.i === i); groups.set(key, [...(groups.get(key) || []), i]); });
+    const on = new Set(groups.keys());
+    const short = [...new Map(lines.flatMap((i) => data.shortlists[i] || []).map((p) => [p[0], p])).values()];
+    const back = () => { products(); sh.scrollTop = listY; };
+    const rowsHTML = (list, empty) => (list.length ? list.map(([id, name, size, price]) => `<button data-id="${id}" ${id === current ? 'aria-current="true"' : ""}><span><b>${esc(name)}</b><span class="ah-sub">${[size, price == null ? "no price" : euro(price)].filter(Boolean).map(esc).join(" · ")}</span></span>${id === current ? I.check : ""}</button>`).join("") : `<p class="hint">${empty}</p>`);
+    box.innerHTML = `${head("Choose a product")}
+      ${groups.size > 1 ? `<p class="hint">Change it for</p><div class="ah-which">${[...groups].map(([key, is]) => `<button class="chip press on" data-key="${esc(key)}" aria-pressed="true">${esc(byLine.get(is[0]).it.name)}</button>`).join("")}</div>`
+        : `<p class="hint">${lines.map((i) => esc(lineText(i))).join("<br>")}</p>`}
+      <input class="field" id="ah-q" type="search" placeholder="Search AH products" aria-label="Search AH products" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+      <div class="menu ah-results" id="ah-results">${rowsHTML(short, "Nothing found. Try a Dutch word.")}</div>
+      <div class="menu ah-none"><button data-id="">Not at AH</button></div>`;
+    sh.scrollTop = 0;
+    $('[data-a="back"]', box).onclick = back;
+    $$("[data-key]", box).forEach((b) => b.onclick = () => {
+      if (on.has(b.dataset.key) && on.size === 1) return; // at least one
+      const now = !on.delete(b.dataset.key);
+      if (now) on.add(b.dataset.key);
+      b.classList.toggle("on", now);
+      b.setAttribute("aria-pressed", now);
+    });
+    const field = $("#ah-q", box), results = $("#ah-results", box);
+    let timer, asked = 0;
+    field.oninput = () => {
+      clearTimeout(timer);
+      const q = field.value.trim(), turn = ++asked;
+      if (!q) { results.innerHTML = rowsHTML(short, "Nothing found. Try a Dutch word."); return; }
+      timer = setTimeout(async () => {
+        try {
+          const res = await api("/ah/search", { method: "POST", body: { q } });
+          if (turn === asked && results.isConnected) results.innerHTML = rowsHTML(res.products, "Nothing found. Try a Dutch word.");
+        } catch (err) { if (turn === asked) toast(err.message); }
+      }, 250);
+    };
+    let busy = false;
+    box.onclick = async (e) => {
+      const b = e.target.closest("[data-id]");
+      if (!b || busy || !results.isConnected) return;
+      busy = true;
+      const choice = { lines: [...on].flatMap((key) => groups.get(key)), product: b.dataset.id ? Number(b.dataset.id) : null };
+      try {
+        const res = await api(`/${r.id}/ah/plan`, { method: "POST", body: { updated: r.updated, servings, lines: data.lines, choice } });
+        if (!results.isConnected) return;
+        // packs you set stay, unless the product now covers something else
+        const before = new Map(data.products.map((p) => [p.id, p.lines.join()]));
+        res.products.forEach((p) => { if (before.get(p.id) !== p.lines.join()) mine.delete(p.id); });
+        data = { ...data, ...res };
+        back();
+      } catch (err) { toast(err.message); }
+      finally { busy = false; }
+    };
+  }
+
+  first.classList.add("hidden");
+  box.classList.remove("hidden");
+  box._r = byLine;
+  sh.scrollTop = 0;
+  load();
 }
 
 function stepsHTML(r) {
@@ -1549,7 +1725,7 @@ function bindDetail(r) {
     e.currentTarget.classList.toggle("accent", r.favorite);
     const item = (state.recipes || []).find((x) => x.id === r.id);
     if (item) item.favorite = r.favorite;
-    await api("/" + r.id, { method: "PATCH", body: { favorite: r.favorite } }).catch((err) => toast(err.message));
+    await api("/" + r.id, { method: "PATCH", body: { favorite: r.favorite } }).then((saved) => { r.updated = saved.updated; }).catch((err) => toast(err.message));
   };
   $('[data-act="retry"]')?.addEventListener("click", () => retry(r));
   $$('[data-act="addphoto"]').forEach((b) => b.onclick = () => pickPhoto(r));
@@ -1570,7 +1746,7 @@ function bindDetail(r) {
     });
     const item = (state.recipes || []).find((x) => x.id === r.id);
     if (item) item.rating = r.rating;
-    await api("/" + r.id, { method: "PATCH", body: { rating: r.rating } }).catch((err) => toast(err.message));
+    await api("/" + r.id, { method: "PATCH", body: { rating: r.rating } }).then((saved) => { r.updated = saved.updated; }).catch((err) => toast(err.message));
   });
   $$("[data-tag]").forEach((b) => b.onclick = () => {
     setOnlyFilter(b.dataset.tag);
@@ -2277,6 +2453,7 @@ function openTipsSheet(r) {
         const saved = await api("/" + r.id, { method: "PATCH", body: { my_notes: $("#tips", sh).value } });
         close();
         r.my_notes = saved.my_notes;
+        r.updated = saved.updated;
         const box = $('[data-act="tips"]')?.closest(".notes-box");
         if (box) { box.outerHTML = myTipsHTML(r); $('[data-act="tips"]').onclick = () => openTipsSheet(r); }
       } catch (err) { toast(err.message); }

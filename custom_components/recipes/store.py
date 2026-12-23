@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.util import slugify
 
-from . import collection, sources
+from . import ah_match, collection, sources
 from .check import dismiss
 from .const import STORAGE_KEY, STORAGE_VERSION
 from .cooked import set_cooked
@@ -55,6 +55,8 @@ class RecipeStore:
         self.collections: list[dict[str, str]] = []
         # Where the parser and the AI read an amount differently (amounts.py), newest last.
         self.amount_log: list[dict[str, Any]] = []
+        # Which Albert Heijn product an ingredient is, by its name (ah_match.py).
+        self.ah_matches: dict[str, dict[str, Any]] = {}
         self.root = media_root(hass)
         # One lock per recipe, held while writing into its media folder (the pipeline
         # for the whole reading, a photo for a moment), so a folder is never renamed
@@ -69,6 +71,7 @@ class RecipeStore:
         self._staples = (data or {}).get("staples")
         self.collections = (data or {}).get("collections", [])
         self.amount_log = (data or {}).get("amount_log", [])
+        self.ah_matches = (data or {}).get("ah_matches", {})
         # One-off cleanup: "Quick" means ready in 30 minutes or less.
         changed = False
         for recipe in self.recipes.values():
@@ -144,7 +147,10 @@ class RecipeStore:
     def _schedule_save(self) -> None:
         def data() -> dict[str, Any]:
             own = {} if self._staples is None else {"staples": self._staples}
-            return {"recipes": self.recipes, "collections": self.collections, "amount_log": self.amount_log, **own}
+            return {
+                "recipes": self.recipes, "collections": self.collections, "amount_log": self.amount_log,
+                "ah_matches": self.ah_matches, **own,
+            }
 
         self._store.async_delay_save(data, 1)
 
@@ -178,6 +184,12 @@ class RecipeStore:
     def async_clear_amount_log(self) -> None:
         self.amount_log = []
         self._schedule_save()
+
+    @callback
+    def async_remember_ah(self, found: list[tuple[str, int | None, str, bool, list[str] | None]]) -> None:
+        """Save which product an ingredient is: (key, product, by, sure, words). Yours always win."""
+        if any([ah_match.remember(self.ah_matches, *match) for match in found]):
+            self._schedule_save()
 
     @callback
     def async_dismiss_check(self, recipe_id: str) -> dict[str, Any]:

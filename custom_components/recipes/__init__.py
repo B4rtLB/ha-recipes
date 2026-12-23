@@ -17,6 +17,7 @@ import voluptuous as vol
 from homeassistant.helpers import config_validation as cv
 
 from . import check, edit, export, sources
+from .ah import AhShopping
 from .const import CONF_WEBHOOK_ID, DOMAIN, OLD_EXTRACTION_MODE, URL_STATIC
 from .pipeline import RecipeProcessor, async_new_recipe_from_payload
 from .store import RecipeStore
@@ -37,6 +38,7 @@ class RecipesData:
     store: RecipeStore
     processor: RecipeProcessor
     asset_version: str
+    ah: AhShopping
 
 
 def _asset_version() -> str:
@@ -247,7 +249,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await store.async_load()
     processor = RecipeProcessor(hass, store, {**entry.data, **entry.options})
     version = await hass.async_add_executor_job(_asset_version)
-    hass.data[DOMAIN] = RecipesData(entry, store, processor, version)
+    hass.data[DOMAIN] = RecipesData(entry, store, processor, version, AhShopping(hass, store, lambda: processor.options))
 
     webhook.async_register(
         hass, DOMAIN, "Recipes share", entry.data[CONF_WEBHOOK_ID], handle_webhook,
@@ -268,6 +270,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     webhook.async_unregister(hass, entry.data[CONF_WEBHOOK_ID])
     data: RecipesData | None = hass.data.pop(DOMAIN, None)
     if data:
+        data.ah.stop()
         await data.processor.stop()
     return True
 

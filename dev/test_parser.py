@@ -797,6 +797,222 @@ def export_cases():
     yield "get: nothing this week", export.on_this_week([{"id": "off"}], now), []
 
 
+def ah_cases():
+    """Albert Heijn: the download, pack sizes, search (ah_products.py), matching and packs (ah_match.py).
+    Only the invented products of dev/fixtures/ah.json."""
+    products, match = pure_package("ah_products"), pure_package("ah_match")
+    raw = (GOLDEN.parent / "fixtures" / "ah.json").read_bytes()
+    shelf = products.read_products(raw, 20)
+    index = products.Index(shelf)
+    yield "ah: a product", shelf[0], [900001, "Proef Gele uien", "3 stuks", 0.95]
+    yield "ah: only the AH shop", len(shelf), 42
+
+    def refused(data, minimum=1):
+        try:
+            products.read_products(data, minimum)
+        except ValueError:
+            return True
+        return False
+
+    yield "ah: a bad download is refused", [refused(raw, 5000), refused(raw[:900]), refused(b"[]"), refused(b'{"a": 1}'), refused(b'[{"n": "ah", "d": null}]'),
+                                            refused(b'[{"n": "ah", "d": [{"n": "x"}, 5, {"n": "y", "l": "nr7"}]}]')], [True] * 6
+
+    size = lambda text: (lambda s: s and [s["kind"], s["amount"], s["packs"], s["about"], s["loose"]])(products.parse_size(text))
+    for text, want in {
+        "0,75 l": ["ml", 750, 1, False, False], "6 x 0,33 l": ["ml", 1980, 6, False, False], "ca. 700 g": ["g", 700, 1, True, False],
+        "70 cl": ["ml", 700, 1, False, False], "50.4 g": ["g", 50.4, 1, False, False], "2 stuks": ["count", 2, 1, False, False],
+        "per stuk": ["count", 1, 1, False, False], "per bosje": ["count", 1, 1, False, False], "los per kilo": ["g", 1000, 1, False, True],
+        "per 100 gram": ["g", 100, 1, False, True], "1,5 kg": ["g", 1500, 1, False, False], "4X50 gr": ["g", 200, 4, False, False],
+        "20 wasbeurten": None, "2 pers | 20 min": None, "per pakket": None, "2 + 1 stuks": None, "0 g": None, "": None, None: None,
+    }.items():
+        yield f"ah size: {text}", size(text), want
+
+    names = lambda *terms: [index.get(pid)[1].removeprefix("Proef ") for pid in index.search(list(terms))]
+    yield "ah search: the plain product first", names("knoflook")[0], "Knoflook"
+    yield "ah search: plural and singular", [names(w)[0] for w in ("ui", "tomaat", "citroenen", "ei")], ["Gele uien", "Tomaten", "Citroen", "Scharreleieren"]
+    yield "ah search: a compound is the thing, its first part is not", [names("rijst")[0], names("citroen")[0]], ["Basmatirijst", "Citroen"]
+    yield "ah search: every word has to be there", names("rode ui"), ["Rode uien"]
+    yield "ah search: written apart", names("basmati rijst"), ["Basmatirijst"]
+    yield "ah search: a later word counts less", names("basilicum", "peterselie")[:2], ["Basilicum", "Peterselie"]
+    yield "ah search: nothing", [names("kabeljauw"), names(""), names("%")], [[], [], []]
+    many = products.Index([[i, f"Merk{i} kaas", "1 kg", 1.0] for i in range(1, 40)])
+    yield "ah search: at most 12", len(many.search(["kaas"])), 12
+
+    keys = [match.key_of(n) for n in ("Large Onions, chopped", "onion", "tomatoes", "fresh basil", "dried basil", "Teentjes knoflook", "cherries", "the")]
+    yield "ah key", keys, ["onion", "onion", "tomato", "fresh basil", "dried basil", "teentje knoflook", "cherry", "the"]
+
+    # saved matches: yours always win
+    saved = {}
+    yield "ah saved: the AI's", [match.remember(saved, "onion", 900001, "ai", True, ["ui"]), match.saved(saved, "onion", index)["product"]], [True, 900001]
+    yield "ah saved: the AI may correct itself", [match.remember(saved, "onion", 900002, "ai"), saved["onion"]], \
+        [True, {"product": 900002, "by": "ai", "sure": True, "words": ["ui"]}]
+    match.remember(saved, "onion", None, "you")
+    yield "ah saved: not at AH stays", [match.remember(saved, "onion", 900001, "ai"), match.saved(saved, "onion", index)["product"]], [False, None]
+    match.remember(saved, "leek", 5, "you")
+    yield "ah saved: a product that is gone", [match.saved(saved, "leek", index), match.remember(saved, "leek", 900001, "ai"), saved["leek"]["product"]], [None, False, 5]
+    yield "ah saved: the AI's null is not kept", match.remember(saved, "water", None, "ai"), False
+
+    # the AI's answers
+    yield "ah words", match.read_words({"1": [" gele  ui ", 5, ""], "2": "prei", "3": [], "5": {}}, 5), [["gele ui"], ["prei"], [], None, None]
+    yield "ah picks: only from its own shortlist", match.read_picks(
+        {"1": [10, 1], "2": [10, 1], "3": None, "4": [30, 0], "5": ["30", True], "6": 30, "7": [True, 1], "8": []}, [[10], [20], [30], [30], [30], [30], [1], [1]]
+    ), [(10, True), None, None, (30, False), (30, True), (30, False), None, None]
+    yield "ah answer in a code block", match.parse_answer('```json\n{"1":null}\n```'), {"1": None}
+
+    # amounts for the chosen servings
+    item = lambda name, qty=None, unit=None, **kw: {"name": name, "qty": qty, "qty_max": None, "unit": unit, "note": None, "original": None, **kw}
+
+    def used(*items, servings=4, base=4, group=None):
+        recipe = {"updated": "now", "servings": base, "ingredient_groups": [{"name": group, "items": list(items)}]}
+        return match.lines(recipe, [{"i": i, "name": x["name"]} for i, x in enumerate(items)], servings, "now")
+
+    yield "ah amount: servings", used(item("rice", 200, "g"), servings=6)[0]["qty"], 300
+    yield "ah amount: the top of a range", used(item("onion", 2, qty_max=3))[0]["qty"], 3
+    for name in ("Per bowl", "per kom", "Per person", "Topping (per portion)", "Per persoon"):
+        yield f"ah amount: {name} counts per serving, once", [used(item("noodles", 100, "g"), servings=6, group=name)[0][k] for k in ("qty", "per_portion")], [600, 6]
+    yield "ah amount: super bowl is no portion", used(item("noodles", 100, "g"), servings=8, group="Super bowl")[0]["qty"], 200
+    yield "ah amount: no servings", [used(item("rice", 200, "g"), servings=None, base=None)[0]["qty"],
+                                     bool(used(item("rice", 200, "g"), servings=None, base=None, group="per bowl")[0]["warn"])], [200, True]
+    rice = [{"i": 0, "name": "rice"}]
+    for wanted, updated, want in (
+        (rice, "now", "ok"), (rice, "then", "RecipeChanged"), ([{"i": 0, "name": "x"}], "now", "RecipeChanged"), (rice, None, "ValueError"),
+        *((bad, "now", "ValueError") for bad in ([], None, "x", ["x"], [{"i": 9, "name": "rice"}], [{"i": -1, "name": "rice"}], [{"i": True, "name": "rice"}], rice * 2)),
+    ):
+        try:
+            match.lines({"updated": "now", "ingredient_groups": [{"items": [item("rice")]}]}, wanted, 4, updated)
+            got = "ok"
+        except ValueError as err:
+            got = type(err).__name__
+        yield f"ah lines: {wanted} {updated}", got, want
+    warn = lambda *a, **kw: bool(used(item(*a, **kw))[0]["warn"])
+    yield "ah amount: contradicts the source", [
+        warn("chili flakes", 5, "tsp", original="1 tsp"), warn("milk", 1000, "ml", original="1 cup"), warn("sugar", 500, "g", original="1 tbsp"),
+    ], [True, True, True]
+    yield "ah amount: fits the source", [
+        warn("chicken", 500, "g", original="1.1 lb"), warn("flour", 190, "g", original="1½ cups"), warn("soy sauce", 60, "ml", original="4 tbsp"),
+        warn("tomatoes", 800, "g", original="2 cans"), warn("spinach", 30, "g", original="1 cup"), warn("soy sauce", 1, "tbsp", original="1 el"),
+    ], [False] * 6
+
+    # packs
+    packs = lambda text, *items, **kw: (lambda got: [got[0], bool(got[1])])(match.packs(used(*items, **kw), text))
+    yield "ah packs: rounded up", [packs("400 ml", item("m", 500, "ml")), packs("400 ml", item("m", 400, "ml")), packs("1 kg", item("m", 2.5, "kg")), packs("6 stuks", item("egg", 8))], \
+        [[2, False], [1, False], [3, False], [2, False]]
+    yield "ah packs: added up before rounding", packs("500 g", item("m", 300, "g"), item("n", 0.2, "kg")), [1, False]
+    yield "ah packs: a multipack", packs("6 x 0,33 l", item("beer", 2, "l")), [2, True]  # just over one
+    yield "ah packs: just over", packs("ca. 480 g", item("m", 500, "g")), [2, True]
+    yield "ah packs: cans are packs", [packs("400 g", item("t", 2, "can")), packs("4 x 400 g", item("t", 2, "can"))], [[2, True], [1, True]]
+    yield "ah packs: a little from a jar", [packs("25 g", item("c", 1, "tsp")), packs("250 ml", item("c", 4, "tbsp")), packs("500 g", item("c", 1, "pinch")), packs("500 g", item("salt", note="to taste"))], [[1, False]] * 4
+    yield "ah packs: one, to check", [packs(*x) for x in (
+        ("250 ml", item("c", 20, "tbsp")), ("2 stuks", item("garlic", 3, "clove")), ("per stuk", item("lemon", 2, "tbsp")), ("400 ml", item("m", 200, "g")),
+        ("1 kg", item("onion", 3)), ("500 g", item("rice")), ("per pakket", item("x", 3)), ("los per kilo", item("t", 500, "g")), ("30 g", item("p", 1, "bunch")),
+    )], [[1, True]] * 9
+    yield "ah packs: 2 bunches", packs("per bosje", item("b", 2, "bunch")), [2, False]
+    yield "ah packs: old units", packs("400 ml", item("m", 2, "cup")), [2, False]
+
+    chosen = used(item("onion", 2), item("red onion", 2), item("water", 1, "l"))
+    got = match.plan(chosen, {0: {"product": 900001, "sure": True}, 1: {"product": 900001, "sure": False}, 2: {"product": None, "why": "none"}}, index)
+    yield "ah plan", got, {"products": [{"id": 900001, "name": "Proef Gele uien", "size": "3 stuks", "price": 0.95, "packs": 2, "lines": [0, 1], "unsure": True, "check": []}],
+                           "missing": [{"i": 2, "why": "none"}]}
+
+    # the prompts hold the shortlist, and a name can't break the rows
+    asked = used(item("spring | onion\n9 | x", 2, "bunch", original="2 bunches"), servings=8)
+    yield "ah prompt: words", match.words_prompt(asked).splitlines()[-1], "1 | spring / onion 9 / x |  | 4 bunches (2 bunches) | "
+    yield "ah prompt: pick", match.pick_prompt(asked, [[900024]], index).splitlines()[-1], "900024 | Proef Bosui | per bosje | 0.85"
+
+
+def ah_store_cases():
+    """The product list (ah.py) against a local web server: download, ETag, and keeping the old copy."""
+    import tempfile  # noqa: PLC0415
+
+    from aiohttp import ClientSession, web  # noqa: PLC0415
+
+    sys.path.insert(0, str(ROOT.parent.parent))
+    from custom_components.recipes import ah, ah_products  # noqa: PLC0415
+
+    good = (GOLDEN.parent / "fixtures" / "ah.json").read_bytes()
+    disk, served = {}, {"body": good, "etag": '"1"', "status": 200, "asked": []}
+
+    class FakeStore:
+        def __init__(self, *args): pass
+        async def async_load(self): return json.loads(json.dumps(disk["data"])) if "data" in disk else None
+        async def async_save(self, data): disk["data"] = data
+
+    class Hass:
+        async def async_add_executor_job(self, fn, *args): return await asyncio.to_thread(fn, *args)
+        def async_create_background_task(self, coro, name): return asyncio.create_task(coro)
+
+    async def answer(request):
+        served["asked"].append(request.headers.get("If-None-Match"))
+        if served["status"] == 200 and request.headers.get("If-None-Match") == served["etag"]:
+            return web.Response(status=304)
+        return web.Response(status=served["status"], body=served["body"], headers={"ETag": served["etag"]})
+
+    async def scenario():
+        out = {}
+        app = web.Application()
+        app.router.add_get("/ah.json", answer)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        session = ClientSession()
+        old = (ah.Store, ah.PRODUCTS_URL, ah.async_get_clientsession, ah_products.MIN_PRODUCTS, ah.MAX_BYTES)
+        ah.Store, ah.async_get_clientsession, ah_products.MIN_PRODUCTS = FakeStore, lambda hass: session, 20
+        ah.PRODUCTS_URL = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}/ah.json"
+
+        async def opened(age_days=0):
+            """A fresh start with the copy on disk this old; waits for a background refresh."""
+            if age_days:
+                disk["data"]["checked"] = (datetime.now(UTC) - timedelta(days=age_days)).isoformat()
+            served["asked"].clear()
+            shop = ah.AhProducts(Hass())
+            index = await shop.async_index()
+            at_once = len(index.products)
+            if shop._refreshing:
+                await shop._refreshing
+            return at_once, len((await shop.async_index()).products), list(served["asked"])
+
+        try:
+            served["status"] = 500
+            try:
+                await opened()
+                out["no copy and no download"] = "went on"
+            except ah.HomeAssistantError:
+                out["no copy and no download"] = "said so"
+            served["status"] = 200
+            out["first download"] = await opened()
+            out["kept fields"] = sorted(disk["data"]), len(disk["data"]["products"])
+            out["within a week"] = await opened(6)
+            out["after a week, unchanged"] = await opened(8)
+            out["checked again"] = await opened()
+            disk["data"]["fetched"] = "2026-01-01T00:00:00+00:00"
+            smaller = json.loads(good)
+            smaller[0]["d"] = smaller[0]["d"][:30]
+            few = json.dumps([{"n": "ah", "d": smaller[0]["d"][:5]}]).encode()
+            ah.MAX_BYTES = 1_000_000
+            for name, status, body in (("error", 503, good), ("malformed", 200, good[:500]), ("too few", 200, few), ("too big", 200, b" " * 2_000_000)):
+                served.update(status=status, etag='"2"', body=body)
+                out[f"kept: {name}"] = (await opened(8))[:2], disk["data"]["fetched"][:4], disk["data"]["etag"]
+            served.update(status=200, etag='"3"', body=json.dumps(smaller).encode())
+            out["a new list"] = await opened(8), disk["data"]["etag"], disk["data"]["fetched"][:10] != "2026-01-01"
+        finally:
+            ah.Store, ah.PRODUCTS_URL, ah.async_get_clientsession, ah_products.MIN_PRODUCTS, ah.MAX_BYTES = old
+            await session.close()
+            await runner.cleanup()
+        return out
+
+    got = asyncio.run(scenario())
+    want = {
+        "no copy and no download": "said so", "first download": (42, 42, [None]),
+        "kept fields": (["checked", "etag", "fetched", "products"], 42), "within a week": (42, 42, []),
+        "after a week, unchanged": (42, 42, ['"1"']), "checked again": (42, 42, []),
+        **{f"kept: {name}": ((42, 42), "2026", '"1"') for name in ("error", "malformed", "too few", "too big")},
+        "a new list": ((42, 30, ['"1"']), '"3"', True),
+    }
+    for name, value in want.items():
+        yield f"ah list: {name}", got.get(name), value
+
+
 def main():
     update = "--update" in sys.argv
     failed = total = 0
@@ -818,7 +1034,7 @@ def main():
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     prep_cases()
     for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *method_cases(), *sound_cases(), *moment_cases(), *collection_cases(),
-                            *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases(), *export_cases()]:
+                            *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases(), *export_cases(), *ah_cases(), *ah_store_cases()]:
         total += 1
         if got != want:
             failed += 1

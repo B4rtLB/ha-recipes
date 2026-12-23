@@ -381,6 +381,71 @@ ok(len(req("GET", "/api/recipes")[1]["recipes"]) == n and req("GET", url)[1]["co
 ok(req("DELETE", f"{coll}/{guests}")[0] == 404, "delete twice")
 req("DELETE", f"{coll}/{prep}")
 
+# Albert Heijn: products for the ticked ingredients (the invented list of dev/fixtures/ah.json, fake AI answers)
+kept = req("GET", url)[1]
+with_updated = lambda body: {"updated": req("GET", url)[1]["updated"], **body}
+plan = lambda body: req("POST", url + "/ah/plan", with_updated(body))
+def ah_test(**data):
+    s, r, _ = req("POST", "/api/services/fake_ai/ah_test?return_response", data)
+    return r["service_response"]
+def ah(path, body):
+    body = with_updated(body)
+    end = time.time() + 60
+    while time.time() < end:
+        s, r, _ = req("POST", path, body)
+        if s != 200 or not r.get("pending"): return s, r
+    raise SystemExit("AH products: timeout")
+key = "k" + uuid.uuid4().hex[:6]  # names no earlier run saved a match for (the fake AI ignores it)
+def groups(*names):
+    req("PATCH", url, {"servings": 4, "ingredient_groups": [{"items": [{"line": x} for x in names]}]})
+    items = [i for g in req("GET", url)[1]["ingredient_groups"] for i in g["items"]]
+    return [{"i": n, "name": i["name"]} for n, i in enumerate(items)]
+lines = groups(*(f"{x} {key}" for x in ("400 ml coconut milk", "3 onions", "2 cloves garlic", "200 g mystery", "1 bunch thai basil")))
+asked = ah_test()["ai_calls"]
+s, r = ah(url + "/ah", {"servings": 8, "lines": lines})
+ok(ah_test()["ai_calls"] - asked == 2, "a first match takes two AI calls")
+ok(s == 200 and r["ai"] == "ok" and r["fetched"], f"AH products {s} {str(r)[:200]}")
+prod = {p["lines"][0]: p for p in r["products"]}
+ok(prod[0]["name"] == "Proef Kokosmelk" and prod[0]["size"] in ("400 ml", "200 ml") and prod[0]["packs"] * int(prod[0]["size"][:3]) == 800, f"packs for 8 servings {prod.get(0)}")
+ok(prod[1]["packs"] == 2 and not prod[1]["check"] and prod[2]["packs"] == 1 and prod[2]["check"], f"6 onions are 2 packs, cloves are to check {prod[1]} {prod[2]}")
+ok(prod[4]["unsure"] and r["missing"] == [{"i": 3, "why": "none"}], f"a substitute is not sure, no product {r['missing']}")
+ok(len(r["shortlists"]["2"]) <= 12 and r["shortlists"]["2"][0][1] == "Proef Knoflook", "shortlist")
+milk = r["shortlists"]["0"][1][0]
+s, c, _ = plan({"servings": 8, "lines": r["lines"], "choice": {"lines": [0], "product": milk}})
+ok(s == 200 and next(p for p in c["products"] if p["lines"] == [0])["id"] == milk, f"another product {s}")
+s, c, _ = plan({"servings": 8, "lines": c["lines"], "choice": {"lines": [1], "product": None}})
+ok(s == 200 and {"i": 1, "why": "not_at_ah"} in c["missing"], f"not at AH {s}")
+asked = ah_test()["ai_calls"]
+s, r = ah(url + "/ah", {"servings": 4, "lines": lines[:3]})
+ok(ah_test()["ai_calls"] == asked, "saved matches need no AI call")
+ok([p["id"] for p in r["products"]][0] == milk and r["missing"] == [{"i": 1, "why": "not_at_ah"}], f"your choices are remembered {r['products'][0]}")
+bad = [{"lines": lines}, {"lines": lines, "choice": {"lines": [0], "product": 5}}, {"lines": lines, "choice": {"lines": [99], "product": None}}, {"lines": lines, "choice": {"lines": [0]}}]
+ok([plan(b)[0] for b in bad] == [400] * 4, "bad choices refused")
+ok([req("POST", url + "/ah", b)[0] for b in ({}, {"lines": lines}, [], with_updated({"lines": [{"i": 99, "name": "x"}]}))] == [400] * 4 and req("POST", "/api/recipes/nope/ah", {"lines": lines})[0] == 404, "bad lines refused")
+s, r, _ = req("POST", "/api/recipes/ah/search", {"q": "kokosmelk"}); ok(s == 200 and r["products"][0][1] == "Proef Kokosmelk", f"AH search {s}")
+ok(req("POST", "/api/recipes/ah/search", {"q": 5})[0] == 400 and req("POST", "/api/recipes/ah/search", {"q": "x"}, auth=False)[0] == 401, "AH search: bad and signed out")
+lines = groups(f"200 g AI_FAILS {key}", "1 rijpe citroen")
+s, r = ah(url + "/ah", {"servings": 4, "lines": lines})
+ok(s == 200 and r["ai"] == "failed" and not r["products"] and {"i": 1, "why": "choose"} in r["missing"] and r["shortlists"]["1"][0][1] == "Proef Citroen",
+   f"the AI failed: nothing is guessed, the search results are there {r['missing']}")
+old = with_updated({"servings": 4, "lines": lines[1:]})
+time.sleep(1.1)  # "updated" counts in seconds
+s, r = ah(url + "/ah", {"servings": 4, "lines": groups(f"1 unicorn {key}")})
+ok(s == 200 and r["ai"] == "ok" and not r["products"] and r["missing"] == [{"i": 0, "why": "none"}], f"an ID outside the shortlist is refused {r['missing']}")
+ok([req("POST", url + p, {**old, **b})[0] for p, b in (("/ah", {}), ("/ah/plan", {"choice": {"lines": [1], "product": None}}))] == [409, 409], "409 when the recipe changed")
+# the download fails: an old copy goes on, without one it says so
+lines = groups(f"1 garlic {key}")
+before = ah_test(file="gone.json", old=True)
+s, r = ah(url + "/ah", {"lines": lines}); ok(s == 200 and r["products"] and ah_test()["checked"] == before["checked"], f"download failed, the old copy is used {s}")
+ah_test(forget=True)
+s, r = ah(url + "/ah", {"lines": lines}); ok(s == 502 and "download" in r, f"download failed, no copy {s} {r}")
+ah_test(file="ah.json")
+s, r = ah(url + "/ah", {"lines": lines}); ok(s == 200 and r["products"], f"the next try downloads it {s}")
+time.sleep(1.5)
+disk = json.loads((CONFIG / ".storage" / "recipes.recipes").read_text())["data"]
+ok(disk["ah_matches"][f"coconut milk {key}"]["by"] == "you" and disk["ah_matches"][f"garlic {key}"]["by"] == "ai" and "products" not in disk, "matches saved, products not in the recipes' Store")
+req("PATCH", url, {"ingredient_groups": kept["ingredient_groups"], "servings": kept["servings"]})
+
 # app shell
 s, html, _ = req("GET", "/recipes/", auth=False, raw=True); ok(s == 200 and b"app.js?v=" in html and b"__VERSION__" not in html, "index served")
 s, js, h = req("GET", "/recipes/sw.js", auth=False, raw=True); ok(s == 200 and h.get("Service-Worker-Allowed") == "/recipes/", "sw headers")

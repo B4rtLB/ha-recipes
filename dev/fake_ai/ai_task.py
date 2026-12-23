@@ -2,12 +2,39 @@ import json, re, uuid
 from homeassistant.components.ai_task import AITaskEntity, AITaskEntityFeature, GenDataTaskResult
 async def async_setup_entry(hass, entry, add):
     add([FakeAI(hass)])
+from homeassistant.exceptions import HomeAssistantError
+SHELF = {"onion": ["gele uien"], "red onion": ["rode uien", "uien"], "garlic": ["knoflook"], "chicken thighs": ["kipdijfilet"], "coconut milk": ["kokosmelk"],
+         "chili flakes": ["chilivlokken"], "thai basil": ["thaise basilicum", "peterselie"], "soy sauce": ["sojasaus"], "eggs": ["eieren"],
+         "chopped tomatoes": ["tomatenblokjes"], "fresh noodles": ["noedels"], "spring onions": ["bosui"], "salt": ["zout"], "water": [], "unicorn": ["knoflook"]}
+def shelf(name):
+    """Tests add " k<6 hex>" to a name, so no earlier run saved a match for it."""
+    name = re.sub(r" k[0-9a-f]{6}$", "", name.strip().lower())
+    return next((SHELF[n] for n in (name, name + "s", name[:-1]) if n in SHELF), ["bestaat niet"])
+def ah_answer(prompt):
+    """The two questions of ah_match.py: search words, then the first of each shortlist (thai basil: not sure)."""
+    if "AI_FAILS" in prompt:
+        raise HomeAssistantError("OpenAI response incomplete: max output tokens reached")
+    if "INGREDIENTS (number" in prompt:
+        rows = [r.split(" | ") for r in prompt.split("group):\n", 1)[1].splitlines()]
+        return {r[0]: shelf(r[1]) for r in rows}
+    out = {}
+    for block in re.split(r"\n(?=\d+\. )", prompt.split("\n\n", 1)[1]):
+        head, *rows = block.splitlines()
+        number, name = head.split(". ", 1)
+        if "unicorn" in name:
+            out[number] = [123456789, 1]  # not in the shortlist
+            continue
+        out[number] = [int(rows[0].split(" | ")[0]), 0 if name.lower().startswith("thai basil") else 1] if rows else None
+    return out
 class FakeAI(AITaskEntity):
     _attr_name = "Fake AI"
     _attr_unique_id = "fake_ai_task"
     _attr_supported_features = AITaskEntityFeature.GENERATE_DATA | AITaskEntityFeature.SUPPORT_ATTACHMENTS
     def __init__(self, hass): self.hass_ = hass
     async def _async_generate_data(self, task, chat_log):
+        if "Albert Heijn" in task.instructions[:200]:
+            self.hass_.data["fake_ai_last"]["ah_calls"] = self.hass_.data["fake_ai_last"].get("ah_calls", 0) + 1
+            return GenDataTaskResult(conversation_id=str(uuid.uuid4()), data=json.dumps(ah_answer(task.instructions)))
         src = task.instructions.split("SOURCE MATERIAL", 1)[-1]
         self.hass_.data["fake_ai_last"]["prompt"] = task.instructions
         self.hass_.data["fake_ai_last"]["attachments"] = [str(a.path) for a in (task.attachments or [])]

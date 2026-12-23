@@ -996,6 +996,91 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   await page.goto('/recipes/');
   await page.waitForSelector('.grid .card');
 
+  { // Albert Heijn: products for a recipe. The link is only read, never opened.
+  await ctx.route(/ah\.nl/, (route) => { fails.push('ah.nl was opened'); route.abort(); });
+  const fresh = await api_('', 'POST', { text: 'Noodle bowl is a test recipe with enough words to be read by the fake AI', force: true });
+  for (let i = 0; i < 60 && (await api_('/' + fresh.id, 'GET')).status !== 'ready'; i++) await page.waitForTimeout(250);
+  await page.evaluate(() => fetch('/api/services/fake_ai/ah_test?return_response', { method: 'POST', body: '{"forget_matches": true}',
+    headers: { Authorization: 'Bearer ' + JSON.parse(localStorage.getItem('recipes.auth')).access, 'Content-Type': 'application/json' } }));
+  const L = (line) => ({ line });
+  await api_('/' + fresh.id, 'PATCH', { title: 'Noodle bowl', servings: 4, ingredient_groups: [
+    { name: null, items: ['500 g chicken thighs', '2 cloves garlic', '400 ml coconut milk', '2 onions', '1 red onion', '1 tsp chili flakes', '1 bunch thai basil', '1 tsp salt', '200 g unicorn steak'].map(L) },
+    { name: 'Per bowl', items: ['100 g fresh noodles', '1 egg'].map(L) }] });
+  await page.goto('/recipes/#/r/' + fresh.id);
+  await page.waitForSelector('[data-act="shop"]');
+  await page.click('[data-star="4"]'); // changes the recipe's "updated": the products still open
+  await page.waitForTimeout(1200);
+  await page.click('[data-ing] >> nth=5'); // chili flakes: got it
+  await page.click('[data-act="shop"]');
+  await page.waitForSelector('#shop-ah');
+  await page.waitForTimeout(600);
+  ok((await page.$$eval('#shop .ing:not(.done) .txt', (l) => l.map((x) => x.textContent))).join(';') === '1 tsp chili flakes;1 tsp salt', 'AH: the same ticks as before');
+  ok((await page.$$eval('#shop-pick .actions .btn', (l) => l.map((x) => x.textContent))).join(';') === 'Choose AH products;Add to Home Assistant list', 'AH: two actions');
+  await page.$eval('.sheet', (s) => s.scrollTo(0, 9999));
+  await shot('56-ah-1-list');
+  await page.click('#shop-ah');
+  await page.waitForSelector('#ah .ah-item');
+  await page.waitForTimeout(300);
+  await shot('57-ah-2-products');
+  const item = (name) => page.locator('#ah .ah-item', { hasText: name }).first();
+  const href = () => page.$eval('#ah-open', (a) => [a.getAttribute('href'), a.target, a.rel]);
+  const [url0, target, rel] = await href();
+  ok(/^https:\/\/www\.ah\.nl\/mijnlijst\/\/add-multiple\?p=\d+:\d+(&p=\d+:\d+)+$/.test(url0) && target === '_blank' && rel === 'noopener', `AH: a real link, double slash on iOS ${url0}`);
+  ok((await item('Verse noedels').textContent()).includes('100 g fresh noodles × 4 servings'), 'AH: per bowl counts per serving');
+  ok((await item('Peterselie').textContent()).includes('Check is this the right product?'), 'AH: a substitute says Check');
+  ok((await item('unicorn').textContent()).includes('No product found'), 'AH: without a product, apart');
+  const total = () => page.$eval('.ah-total b', (b) => b.textContent);
+  const before = await total();
+  await item('Kokosmelk').locator('[data-a="more"]').click();
+  ok((await total()) !== before && (await href())[0] !== url0, `AH: stepper changes total and link ${before} ${await total()}`);
+  await page.$eval('.sheet', (s) => s.scrollTo(0, 9999));
+  await page.waitForTimeout(200);
+  await shot('58-ah-3-products-end');
+  // another product: shortlist, search, and it stays chosen
+  await item('Kokosmelk').locator('.ah-main').click();
+  await page.waitForSelector('#ah-results button');
+  await shot('59-ah-4-choose');
+  await page.fill('#ah-q', 'citroen');
+  await page.waitForFunction(() => document.querySelector('#ah-results button b')?.textContent === 'Proef Citroen');
+  await shot('60-ah-5-search');
+  await page.fill('#ah-q', '');
+  await page.locator('#ah-results button', { hasText: 'light' }).click();
+  await page.waitForSelector('#ah .ah-total');
+  ok((await item('Kokosmelk light').textContent()).includes('400 ml coconut milk'), 'AH: another product chosen');
+  await item('Knoflook').locator('.ah-main').click();
+  await page.click('.ah-none button');
+  await page.waitForSelector('#ah .ah-total');
+  ok((await item('garlic').textContent()).includes('Not at AH'), 'AH: not at AH');
+  let sent = null;
+  await page.route('**/shopping', (route) => { sent = JSON.parse(route.request().postData()).items; route.fulfill({ json: { ok: true, added: sent.length } }); });
+  await page.click('[data-a="rest"]');
+  await page.waitForTimeout(300);
+  ok(sent?.length === 2 && sent[0] === '2 cloves garlic' && sent[1] === '200 g unicorn steak', `AH: only the rest goes to Home Assistant ${sent}`);
+  await page.unroute('**/shopping');
+  await page.click('[data-a="back"]');
+  ok((await page.$$eval('#shop .ing:not(.done) .txt', (l) => l.map((x) => x.textContent))).join(';') === '1 tsp chili flakes;1 tsp salt', 'AH: back keeps the ticks');
+  // landscape, and not iOS: the normal path
+  const wide = await browser.newContext({ viewport: { width: 1180, height: 760 }, colorScheme: 'dark', baseURL: BASE });
+  await wide.route(/ah\.nl/, (route) => { fails.push('ah.nl was opened'); route.abort(); });
+  await wide.addInitScript((r) => localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })), refresh);
+  const wp = await wide.newPage();
+  wp.on('pageerror', (e) => errors.push(String(e)));
+  await wp.goto('/recipes/#/r/' + fresh.id);
+  await wp.click('[data-act="shop"]');
+  await wp.waitForTimeout(700);
+  await wp.screenshot({ path: path.join(out, '61-ah-landscape-list.png') });
+  await wp.click('#shop-ah');
+  await wp.waitForSelector('#ah .ah-item');
+  await wp.waitForTimeout(400);
+  await wp.screenshot({ path: path.join(out, '62-ah-landscape-products.png') });
+  ok((await wp.$eval('#ah-open', (a) => a.href)).startsWith('https://www.ah.nl/mijnlijst/add-multiple?p='), 'AH: the normal path elsewhere');
+  ok((await wp.locator('#ah .ah-item', { hasText: 'Kokosmelk light' }).count()) === 1, 'AH: the choice is there on another device');
+  await wide.close();
+  await api_('/' + fresh.id, 'DELETE');
+  await page.goto('/recipes/');
+  await page.waitForSelector('.grid .card');
+  }
+
   { // your own collections: made and filled from the recipe page, a tile each, rename, delete
   for (const c of (await api_('/collections', 'GET')).collections) await api_('/collections/' + c.id, 'DELETE');
   await page.goto('/recipes/');
