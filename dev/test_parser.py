@@ -714,6 +714,23 @@ def reread_cases():
     yield "a Dutch range", one("1 à 2 rode pepers", 1, None, qty_max=2), (None, 1, 2, None, False)
     yield "a range with spoons", one("6-7 tbsp olive oil", 90, "ml"), ("spoons", 6, 7, "tbsp", False)
 
+    # ½ written with raised and lowered digits and a fraction slash (Dutch captions)
+    yield "a built-up half", one("¹⁄₂ tl gember geraspt", 0.5, "tsp"), (None, 0.5, None, "tsp", False)
+    yield "a built-up eighth, read wrong", one("¹⁄₈  tl Sichuan peper", 0.25, "tsp"), ("fixed", 0.125, None, "tsp", False)
+    yield "a built-up mixed number", one("1¹⁄₂ el sojasaus", 1.5, "tbsp"), (None, 1.5, None, "tbsp", False)
+    yield "plain digits with a fraction slash", one("1⁄2 tl suiker", 0.5, "tsp"), (None, 0.5, None, "tsp", False)
+    parser = pure_package("parser")
+    yield "only fractions change", [parser.plain_fractions(x) for x in ("20 cm² deeg", "½ tl", "1/2 tl", "10²/₃ g")], ["20 cm² deeg", "½ tl", "1/2 tl", "10 2/3 g"]
+    yield "Dutch spoons and written-out weights", [parser.metric_unit(x) for x in ("el", "TL", "eetlepels", "el.", "gram", "tbsp", "stengel", "teen", "", None)], \
+        ["tbsp", "tsp", "tbsp", "tbsp", "g", "tbsp", "stengel", "teen", None, None]
+    dutch = ai.normalize({"title": "T", "ingredient_groups": [{"items": [
+        {"qty": 0.5, "unit": "tl", "name": "gember", "source_line": "¹⁄₂ tl gember geraspt"},
+        {"qty": 4, "unit": "el", "name": "hoisin", "source_line": "4 el hoisin"},
+        {"qty": 120, "unit": "ml", "name": "melk", "original": "¹⁄₂ cup"}]}]})
+    yield "a Dutch reading keeps the app's spoons, without a flag", \
+        [[(x["qty"], x["unit"], x["original"]) for x in dutch["ingredient_groups"][0]["items"]], dutch["amount_check"]], \
+        [[(0.5, "tsp", None), (4, "tbsp", None), (120, "ml", "1/2 cup")], []]
+
     item = {"name": "rice", "qty": 200, "qty_max": None, "unit": "g", "note": None, "original": None}
     yield "no line: nothing to check", (amounts.check([{"items": [item]}]), item["qty"]), ([], 200)
 

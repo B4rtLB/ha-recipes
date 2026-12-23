@@ -140,7 +140,7 @@ def check(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for group in groups:
         for item in group.get("items") or []:
             # captions start lines with emoji and bullets: "🧄 3 teentjes knoflook"
-            line = _LEAD.sub("", str(item.pop("source_line", None) or "")).strip()
+            line = _LEAD.sub("", parser.plain_fractions(str(item.pop("source_line", None) or ""))).strip()
             if not line:
                 continue
             kind, read = compare(item, line)

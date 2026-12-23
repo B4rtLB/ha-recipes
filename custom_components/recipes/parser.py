@@ -33,6 +33,25 @@ _HALF_RE = re.compile(r"^(?:een\s+halve?|a\s+half|half\s+an?|halve?|half)\s+", r
 _WORD_NUM_RE = re.compile(r"(?P<w>" + "|".join(sorted(_WORD_NUMBERS, key=len, reverse=True)) + r")\b", re.IGNORECASE)
 
 
+# Captions also write ½ as ¹⁄₂: raised and lowered digits around a fraction slash.
+_RAISED, _LOWERED = "⁰¹²³⁴⁵⁶⁷⁸⁹", "₀₁₂₃₄₅₆₇₈₉"
+_DIGITS = str.maketrans(_RAISED + _LOWERED, "0123456789" * 2)
+_BUILT_FRACTION = re.compile(rf"(\d?)([{_RAISED}]+)\s*[⁄∕/]\s*([{_LOWERED}\d]+)")
+
+
+def plain_fractions(text: str) -> str:
+    """"¹⁄₂ tl" -> "1/2 tl", "1¹⁄₂ cups" -> "1 1/2 cups". Other raised digits ("cm²") stay."""
+    text = _BUILT_FRACTION.sub(lambda m: f"{m[1]}{' ' if m[1] else ''}{m[2]}/{m[3]}".translate(_DIGITS), text)
+    return re.sub(r"(?<=\d)\s*[⁄∕]\s*(?=\d)", "/", text)
+
+
+def metric_unit(unit: Any) -> str | None:
+    """The app's own word for a spoon, weight or volume ("el" -> "tbsp", "gram" -> "g"); other units as they are."""
+    word = str(unit or "").strip()
+    known = _UNIT_LOOKUP.get(re.sub(r"\s+", " ", word.lower().rstrip(".")))
+    return known if known and _UNIT_DEFS[known][0] != "count" else word or None
+
+
 def _value(token: str) -> float:
     """Value of one number token ("1½", "1 1/2", "1,5")."""
     token = token.strip()
@@ -236,7 +255,7 @@ def parse_ingredient(raw: str) -> dict[str, Any]:
     Metric units are kept. US/imperial ones are converted and the text as written goes in
     "original" ("1½ cups"). Works for English and Dutch ("een snuf zout", "2 el olie").
     """
-    text = re.sub(r"\s+", " ", _LEAD_JUNK.sub("", raw or "")).strip()
+    text = plain_fractions(re.sub(r"\s+", " ", _LEAD_JUNK.sub("", raw or "")).strip())
     result: dict[str, Any] = {"qty": None, "qty_max": None, "unit": None, "name": text, "note": None, "original": None}
     if not text:
         return result

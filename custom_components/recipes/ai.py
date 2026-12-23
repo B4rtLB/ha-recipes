@@ -293,10 +293,10 @@ def normalize(data: dict[str, Any]) -> dict[str, Any]:
             cleaned_item = {
                 "qty": _num(item.get("qty")) or None,  # 0 is not an amount
                 "qty_max": _num(item.get("qty_max")),
-                "unit": (item.get("unit") or None),
+                "unit": parser.metric_unit(item.get("unit")),  # a Dutch recipe can come back with "el"
                 "name": str(item["name"]).strip(),
                 "note": item.get("note") or None,
-                "original": item.get("original") or None,
+                "original": parser.plain_fractions(str(item.get("original") or "")) or None,
             }
             if isinstance(line := item.get("source_line"), str) and line.strip():
                 cleaned_item["source_line"] = line  # for amounts.check, which takes it off again
