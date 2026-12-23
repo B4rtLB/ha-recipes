@@ -197,7 +197,7 @@ ok(nl["check"] == ["Differs from the source: Time missing: 20 min in “Simmer 2
 ok(d["ai"]["amounts"] == [] and "amount_check" not in nl, f"amounts read again {d['ai'].get('amounts')}")
 s, log, _ = req("POST", "/api/services/recipes/amount_log?return_response", {"kind": ["fixed"]})
 ok(s == 200 and log["service_response"]["count"] == 0, f"amount log {s} {log}")
-ok(d["ai"]["entity"] == "ai_task.fake_ai" and d["ai"]["output"].startswith("```json") and "SOURCE MATERIAL" in d["ai"]["prompt"], "debug has prompt and raw output")
+ok(d["ai"]["entity"] == "ai_task.fake_ai" and d["ai"]["output"].startswith('{"recipe_found":true') and "SOURCE MATERIAL" in d["ai"]["prompt"], "debug has prompt and raw output")
 ok(d["timings"].get("ai") is not None and d["timings"].get("web") is not None and d["status"] == "ready", f"timings {d['timings']}")
 # debug.json holds each text once, without indentation; the developer view gets long texts cut
 raw = (MEDIA / f"weeknight-chicken-curry-{nl['id']}" / "debug.json").read_text(); rd = json.loads(raw)

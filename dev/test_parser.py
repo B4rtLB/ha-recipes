@@ -217,6 +217,7 @@ def read_cases():
             return {k: filled(v) for k, v in value.items() if v not in (None, False, "", [])}
         return [filled(v) for v in value] if isinstance(value, list) else value
 
+    yield "an answer in a code fence is read too", ai.parse_json("```json\n" + json.dumps(full, indent=2) + "\n```"), full
     yield "an answer without empty fields reads the same", \
         ai.normalize(ai.parse_json(json.dumps(filled(full), separators=(",", ":")))), ai.normalize(ai.parse_json(json.dumps(full, indent=2)))
     own = ai.build_prompt("x", "source")
