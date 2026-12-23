@@ -77,6 +77,7 @@ const Auth = {
   tokens: store.get("auth", null),
   save(t) { this.tokens = t; store.set("auth", t); },
   login() {
+    ListCopy.clear(); // signing in again (maybe as someone else): the list comes from the server
     const state = Math.random().toString(36).slice(2);
     store.set("oauth_state", state);
     const url = new URL("/auth/authorize", ORIGIN);
@@ -135,7 +136,7 @@ async function api(path, opts = {}) {
     Auth.save(null); Auth.login(); throw new Error("unauthorized");
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.message || "Request failed (" + res.status + ")");
+  if (!res.ok) throw Object.assign(new Error(data.message || "Request failed (" + res.status + ")"), { status: res.status });
   return data;
 }
 
@@ -197,6 +198,7 @@ function toast(msg, ms = 2400, low = false) {
   const el = $("#toast");
   el.className = "glass dense show" + (low ? " low" : "");
   el.textContent = msg;
+  GlassLight.update(); // its text is not a change GlassLight watches
   clearTimeout(toast._t);
   toast._t = setTimeout(() => el.classList.remove("show"), ms);
 }
@@ -226,12 +228,10 @@ const state = {
 };
 let pollTimer = null;
 
-// Whether the signed-in user is a Home Assistant admin (developer view, integration settings).
-let adminReady = Promise.resolve();
-function loadAdmin() {
-  adminReady = api("/settings").then((info) => { state.admin = !!info.is_admin; }).catch(() => {});
-  return adminReady;
-}
+// Whether the signed-in user is a Home Assistant admin (developer view, integration settings):
+// the list says so, so this is settled once a list (or the saved copy of one) is in.
+let adminKnown;
+const adminReady = new Promise((ok) => { adminKnown = ok; });
 
 // While a sheet is open the page behind it must not scroll. iOS ignores
 // overflow:hidden on the body in standalone mode, so the body is pinned
@@ -255,14 +255,40 @@ const ScrollLock = {
   },
 };
 
-async function loadList() {
-  const data = await api("");
+function applyList(data, at) {
   state.recipes = data.recipes.filter((r) => !deleting.has(r.id) && pendingDelete?.item.id !== r.id);
   state.collections = data.collections || [];
-  state.loadedAt = Date.now();
+  state.admin = !!data.is_admin;
+  state.loadedAt = at;
+  adminKnown();
+}
+
+async function loadList() {
+  const data = await api("");
+  applyList(data, Date.now());
+  ListCopy.save(data);
   schedulePoll();
   return state.recipes;
 }
+
+// The last list the server sent, kept on the phone so the library shows the moment the app
+// opens; render() then refreshes it in the background (refreshLibrary redraws only on a change,
+// so a recipe deleted meanwhile disappears then). Pictures of an old list still load: signed
+// links last a week (SIGNED_URL_HOURS) and the service worker answers pictures by path.
+const ListCopy = {
+  key: "recipes.list",
+  save(data) {
+    try { localStorage.setItem(this.key, JSON.stringify({ at: Date.now(), data })); }
+    catch { this.clear(); } // storage full: no copy is better than an old one
+  },
+  load() {
+    const copy = store.get("list", null);
+    if (!Array.isArray(copy?.data?.recipes)) return false;
+    applyList(copy.data, copy.at || 0);
+    return true;
+  },
+  clear() { try { localStorage.removeItem(this.key); } catch { /* private mode */ } },
+};
 
 function schedulePoll() {
   clearTimeout(pollTimer);
@@ -313,7 +339,9 @@ function resetTicks() { state.ingsDone.clear(); state.stepsDone.clear(); state.p
 const listContent = () => JSON.stringify([state.recipes, state.collections]).replace(/authSig=[^"&]+/g, "");
 
 async function refreshLibrary() {
-  const before = listContent(), old = Date.now() - state.loadedAt > 3600e3; // old links can expire
+  // Links last a week; well before that the cards get fresh ones (drawing them again fades the
+  // pictures in once more, so not on every start from the saved list).
+  const before = listContent(), old = Date.now() - state.loadedAt > 3 * 864e5;
   try { await loadList(); } catch { return; }
   const name = route().name;
   if (name === "detail" || (name === "library" && state.searching) || $("#sheet-root").children.length) return;
@@ -1059,7 +1087,17 @@ async function renderDetail(id, opts = {}) {
   }
   let r;
   try { r = opts.data || await api("/" + id); }
-  catch (err) { if (shown()) toast(err.message); else app.innerHTML = errorSplash(err); return; }
+  catch (err) {
+    if (route().id !== id) return;
+    if (err.status === 404) { // deleted meanwhile, e.g. tapped in the saved list before it was refreshed
+      state.recipes = (state.recipes || []).filter((x) => x.id !== id);
+      toast("This recipe was deleted");
+      history.replaceState(null, "", "#/");
+      return render();
+    }
+    if (shown()) toast(err.message); else app.innerHTML = errorSplash(err);
+    return;
+  }
   if (route().id !== id) return;
   state.current = r;
   if (!opts.data) state.collections = r.all_collections; // just fetched: the newest names
@@ -1889,7 +1927,12 @@ const GlassLight = (() => {
   const update = () => { if (!raf) raf = requestAnimationFrame(run); };
   document.addEventListener("scroll", update, { passive: true, capture: true });
   window.addEventListener("resize", update);
-  new MutationObserver(update).observe(document.body, { childList: true, subtree: true });
+  // Only when .glass elements come or go (a page, a sheet, a button drawn again): text that
+  // changes on its own (the video's time, the timer dock's clocks) moves nothing.
+  const glassy = (n) => n.nodeType === 1 && (n.classList.contains("glass") || !!n.querySelector(".glass"));
+  new MutationObserver((list) => {
+    if (list.some((m) => [...m.addedNodes].some(glassy) || [...m.removedNodes].some(glassy))) update();
+  }).observe(document.body, { childList: true, subtree: true });
   return { update };
 })();
 
@@ -2422,7 +2465,9 @@ async function boot() {
   if (!Auth.tokens) { Auth.login(); return; }
   window.addEventListener("hashchange", render);
   Timers.render();
-  loadAdmin();
+  // The saved list draws the library at once; without one (the very first start) the
+  // "Loading recipes…" splash shows until the server answers.
+  if (!ListCopy.load() && route().name === "detail") loadList().catch(() => {}); // admin, and the library for Back
   history.scrollRestoration = "manual"; // the browser would scroll the recipe before it is gone
   await render();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/recipes/sw.js", { scope: "/recipes/" }).catch(() => {});
