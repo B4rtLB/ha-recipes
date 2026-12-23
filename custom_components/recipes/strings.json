@@ -96,6 +96,20 @@
           "description": "The new list of tags."
         }
       }
+    },
+    "amount_log": {
+      "name": "Amount log",
+      "description": "Ingredient lines where the parser and the AI read the amount differently, to review and turn into parser rules.",
+      "fields": {
+        "kind": {
+          "name": "Kind",
+          "description": "Only these kinds: fixed (the parser's amount was used), not_in_line, spoons, unit, unread, complex."
+        },
+        "clear": {
+          "name": "Clear",
+          "description": "Empty the log after returning it."
+        }
+      }
     }
   }
 }

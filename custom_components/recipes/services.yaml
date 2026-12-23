@@ -46,3 +46,22 @@ set_tags:
       example: '["Main", "Vegetarian", "Asian"]'
       selector:
         object:
+amount_log:
+  fields:
+    kind:
+      required: false
+      selector:
+        select:
+          multiple: true
+          options:
+            - fixed
+            - not_in_line
+            - spoons
+            - unit
+            - unread
+            - complex
+    clear:
+      required: false
+      default: false
+      selector:
+        boolean:

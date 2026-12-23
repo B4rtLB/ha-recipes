@@ -22,6 +22,7 @@ from .pantry import DEFAULT_STAPLES
 from .week import set_week
 
 _LOGGER = logging.getLogger(__name__)
+AMOUNT_LOG_MAX = 300
 
 
 def utcnow_iso() -> str:
@@ -51,6 +52,8 @@ class RecipeStore:
         self.recipes: dict[str, dict[str, Any]] = {}
         self._staples: list[str] | None = None  # None: the starting list
         self.collections: list[dict[str, str]] = []
+        # Where the parser and the AI read an amount differently (amounts.py), newest last.
+        self.amount_log: list[dict[str, Any]] = []
         self.root = media_root(hass)
         # Held by the pipeline while it writes into a media folder, so a folder
         # is never renamed under it.
@@ -62,6 +65,7 @@ class RecipeStore:
         self.recipes = (data or {}).get("recipes", {})
         self._staples = (data or {}).get("staples")
         self.collections = (data or {}).get("collections", [])
+        self.amount_log = (data or {}).get("amount_log", [])
         # One-off cleanup: "Quick" means ready in 30 minutes or less.
         changed = False
         for recipe in self.recipes.values():
@@ -99,7 +103,7 @@ class RecipeStore:
     def _schedule_save(self) -> None:
         def data() -> dict[str, Any]:
             own = {} if self._staples is None else {"staples": self._staples}
-            return {"recipes": self.recipes, "collections": self.collections, **own}
+            return {"recipes": self.recipes, "collections": self.collections, "amount_log": self.amount_log, **own}
 
         self._store.async_delay_save(data, 1)
 
@@ -112,6 +116,26 @@ class RecipeStore:
     def async_set_staples(self, staples: list[str] | None) -> None:
         """Save your own list, or go back to the starting list with None."""
         self._staples = staples
+        self._schedule_save()
+
+    @callback
+    def async_log_amounts(self, recipe_id: str, entries: list[dict[str, Any]] | None) -> None:
+        """Add a reading's amount differences to the log (the newest AMOUNT_LOG_MAX are kept)."""
+        if recipe_id not in self.recipes:
+            return
+        # only the last reading of a recipe counts
+        kept = [e for e in self.amount_log if e.get("recipe_id") != recipe_id]
+        if not entries and len(kept) == len(self.amount_log):
+            return
+        at, title = utcnow_iso(), self.recipes[recipe_id].get("title")
+        self.amount_log = kept
+        self.amount_log += [{"at": at, "recipe_id": recipe_id, "title": title, **e} for e in entries or []]
+        del self.amount_log[:-AMOUNT_LOG_MAX]
+        self._schedule_save()
+
+    @callback
+    def async_clear_amount_log(self) -> None:
+        self.amount_log = []
         self._schedule_save()
 
     @callback

@@ -199,6 +199,7 @@ class RecipeProcessor:
             error=None,
             pipeline_notes=notes,
         )
+        self.store.async_log_amounts(recipe_id, dbg.data["ai"].get("amounts"))
         # The title is known now: give the media folder its readable name.
         await self.store.async_rename_media(recipe_id, locked=True)
         await self._notify(recipe_id)
@@ -381,6 +382,8 @@ class RecipeProcessor:
         """AI output -> recipe fields: cleaned up, the source's own times, what differs from the source."""
         fields = faithful.anchor(ai.normalize(data), None if record.get("shortcut") else self._reference(jsonld))
         fields["source_check"] = list(record.get("source_check") or [])
+        # where the parser and the AI read an amount differently (amounts.py): debug.json and the log
+        record["amounts"] = fields.pop("amount_log", [])
         return fields
 
     async def _check_source(
@@ -548,11 +551,12 @@ class RecipeProcessor:
             raise ValueError("Nothing to save. Re-run the AI first.")
         fields = edit.before_reread(self.store.recipes[recipe_id], record["fields"])
         self._set(recipe_id, **fields, status=STATUS_READY, error=None, progress=None)
+        self.store.async_log_amounts(recipe_id, record.get("amounts"))
         await self.store.async_rename_media(recipe_id)
         dbg = await self.read_debug(recipe_id) or {}
         dbg["ai"] = {
             k: record.get(k)
-            for k in ("entity", "prompt", "output", "first_output", "instruction", "at", "mode", "prepared", "shortcut", "check", "retry", "source_check")
+            for k in ("entity", "prompt", "output", "first_output", "instruction", "at", "mode", "prepared", "shortcut", "check", "retry", "source_check", "amounts")
         }
         dbg["mode"] = record.get("mode")
         dbg["prepared"] = record.get("prepared")
