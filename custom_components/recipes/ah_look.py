@@ -60,37 +60,37 @@ _FORMS = {
     "soup": "soep bouillon bouillonblokjes maaltijd stamppot nasi bami lasagne ovenschotel curry verspakket maaltijdpakket",
     "jar": "saus pastasaus roomsaus tomatensaus sojasaus vissaus ketchup mayonaise mosterd pesto sambal jam honing pindakaas "
            "stroop hummus hoemoes currypasta kruidenpasta tomatenpuree dressing appelmoes kappertjes augurken tahin tahini "
-           "kokosmelk tomatenblokjes",
-    "bottle": "olie olijfolie azijn siroop ketjap mirin",
+           "kokosmelk tomatenblokjes sriracha tzatziki trassie harissa",
+    "bottle": "olie olijfolie azijn siroop syrup melasse ketjap mirin",
     "drink": "thee koffie koffiebonen koffiepads oploskoffie sap wijn bier limonade cola frisdrank mineraalwater bruiswater water smoothie "
              "pilsener rum wodka likeur sherry port radler pilsner",
     "sweet": "chocolade melkchocolade hagelslag koek koekjes cake taart ijs roomijs snoep drop chocoladereep vla pudding suiker poedersuiker "
-             "basterdsuiker biscuit gebak",
-    "bag": "chips lays croky pringles doritos crackers popcorn nootjes meel bloem tarwebloem maizena bakpoeder gist paneermeel panko muesli granola havermout",
-    "spice": "paprikapoeder korianderpoeder kerriepoeder currypoeder chilipoeder gemberpoeder knoflookpoeder uienpoeder kruidenmix gemalen strooier peperkorrels zout zeezout zaad kaneel komijn ketoembar kurkuma nootmuskaat "
+             "basterdsuiker biscuit",
+    "bag": "chips lays croky pringles doritos crackers popcorn nootjes meel bloem tarwebloem maizena bakpoeder zuiveringszout bladerdeeg gist paneermeel panko muesli granola havermout",
+    "spice": "paprikapoeder korianderpoeder kerriepoeder currypoeder chilipoeder gemberpoeder knoflookpoeder uienpoeder kruidenmix gemalen strooier peperkorrels zout zeezout zaad kaneel komijn ketoembar kurkuma nootmuskaat cajun "
              "chilivlokken oregano tijm laurier vriesdroog",
 }
 _THINGS = {
-    "carrot": "wortel wortelen worteltjes winterpeen peen groente roerbakgroente wokgroente pastinaak biet bieten knolselderij radijs "
+    "carrot": "wortel wortelen worteltjes winterpeen peen groente roerbakgroente wokgroente pastinaak biet bieten knolselderij radijs courgette aubergine komkommer pompoen venkel mais maiskorrels "
               "champignon champignons paddenstoelen shiitake oesterzwam kastanjechampignons",
-    "leaf": "sla spinazie paksoi andijvie rucola veldsla boerenkool kool spitskool ijsbergsla witlof prei broccoli bloemkool bleekselderij "
+    "leaf": "sla kropsla tauge spinazie paksoi andijvie rucola veldsla boerenkool kool spitskool ijsbergsla witlof prei broccoli bloemkool bleekselderij "
             "basilicum peterselie koriander munt bieslook dille rozemarijn salie citroengras bosui",
     "onion": "ui uien sjalot sjalotten knoflook",
     "pepper": "paprika peper pepers rawit jalapeno puntpaprika chilipeper",
     "tomato": "tomaat tomaten trostomaten cherrytomaten",
     "potato": "aardappel aardappelen krieltjes friet",
-    "apple": "appel appels peer peren mango banaan bananen aardbei aardbeien druiven framboos frambozen perzik ananas kiwi bessen fruit avocado",
+    "apple": "appel appels peer peren mango banaan bananen aardbei aardbeien druiven framboos frambozen perzik ananas kiwi bessen fruit avocado elstar conference granaatappel dadels rozijnen vijgen",
     "citrus": "citroen citroenen limoen limoenen sinaasappel sinaasappels mandarijn mandarijnen grapefruit",
-    "meat": "gehakt rundergehakt biefstuk rundvlees runderlappen varkenshaas varkensvlees spek spekblokjes ham worst rookworst salami "
+    "meat": "gehakt rundergehakt biefstuk rundvlees runderlappen bacon pancetta varkenshaas varkensvlees spek spekblokjes ham worst rookworst salami "
             "chorizo entrecote lamsvlees shoarma",
-    "chicken": "kip kipfilet kipdijfilet kipdij kippendij kippenbouten kalkoen kalkoenfilet",
+    "chicken": "kip kipfilet kipdijfilet kipdij kippendij kippenbouten kalkoen kalkoenfilet eendenbout eendenborst",
     "fish": "vis zalm zalmfilet tonijn kabeljauw haring makreel garnalen garnaal mosselen forel pangasius",
     "egg": "ei eieren",
-    "cheese": "kaas mozzarella parmigiano feta geitenkaas roomkaas mascarpone ricotta burrata halloumi",
-    "milk": "melk karnemelk kookroom slagroom room yoghurt kwark roomboter boter margarine skyr",
+    "cheese": "kaas mozzarella parmigiano feta geitenkaas roomkaas mascarpone ricotta burrata halloumi gruyere cheddar",
+    "milk": "melk karnemelk kookroom slagroom room yoghurt kwark roomboter boter margarine skyr fraiche",
     "bread": "brood broodje broodjes stokbrood wrap wraps tortilla tortillas naan naanbrood pita bagel croissant ciabatta focaccia",
-    "bowl": "rijst basmatirijst risotto couscous quinoa bulgur noedels noodles mie pasta spaghetti macaroni penne tagliatelle gnocchi fusilli",
-    "beans": "bonen kikkererwten linzen erwten doperwten sperziebonen peultjes edamame noten amandelen walnoten cashewnoten pindas",
+    "bowl": "rijst basmatirijst risotto couscous quinoa bulgur noedels noodles mie pasta spaghetti macaroni penne tagliatelle gnocchi fusilli orecchiette rigatoni",
+    "beans": "bonen kikkererwten linzen erwten doperwten sperziebonen peultjes edamame noten amandelen walnoten cashewnoten pindas pistaches pijnboompitten pompoenpitten kidneybonen",
     "block": "tofu tempeh seitan",
 }
 ICONS = (GENERAL, *_FORMS, *_THINGS)
@@ -140,6 +140,8 @@ def icon_of(name: str, size: str = "") -> str:
         return GENERAL
     if stem("peper") in kept and {stem("zwarte"), stem("witte"), stem("gemalen")} & set(kept):
         return "spice"
+    if stem("tamarinde") in kept or stem("miso") in kept:
+        return "jar"  # "miso pasta" is not pasta
     if drink:
         return "drink"
     hits = [icon for word in kept if word not in _SAYS_NOTHING and (icon := _word_icon(word))]

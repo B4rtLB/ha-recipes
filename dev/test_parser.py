@@ -993,13 +993,13 @@ def ah_look_cases():
     yield "ah pictures: the old ones are not touched", saved, {"1": "a", "2": "b"}
 
     for icon, names in {
-        "onion": ["Proef Knoflook", "Proef Gele uien"], "jar": ["Proef Knoflooksaus", "Proef Kokosmelk", "Proef Pindakaas"], "soup": ["Proef Tomatensoep", "Proef Soep kip"],
+        "onion": ["Proef Knoflook", "Proef Gele uien", "Proef Gebakken uitjes"], "jar": ["Proef Knoflooksaus", "Proef Kokosmelk", "Proef Pindakaas", "Proef Miso pasta"], "soup": ["Proef Tomatensoep", "Proef Soep kip"],
         "bag": ["Proef Chips paprika", "Proef Tarwebloem"], "pepper": ["Proef Paprika rood", "Proef Rode peper"], "spice": ["Proef Zwarte peper", "Proef Komijn gemalen"],
         "chicken": ["Proef Kipdijfilet", "Proef Kipdijfiletreepjes", "Proef Kip gehakt"], "meat": ["Proef Gehakt met ui"], "fish": ["Proef Zalmfilet", "Proef Tonijn in olijfolie"],
         "bottle": ["Proef Olijfolie mild"], "drink": ["Proef Citroenthee", "Proef Citroensap"], "citrus": ["Proef Citroen"], "bowl": ["Proef Basmatirijst", "Proef Verse noedels"],
         "milk": ["Proef Roomboter ongezouten", "Proef Yoghurt 0% suiker"], "beans": ["Proef Gezouten cashewnoten", "Proef Zwarte bonen"], "egg": ["Proef Scharreleieren"],
-        "cheese": ["Proef Mozzarella", "Proef Jong komijn 48+ plakken"], "leaf": ["Proef Basilicum", "Proef Babyspinazie"], "carrot": ["Proef Worteltjes", "Proef Champignons"],
-        "tomato": ["Proef Trostomaten"], "potato": ["Proef Aardappelen kruimig"], "apple": ["Proef Mango"], "sweet": ["Proef Rietsuiker"], "bread": ["Proef Stokbrood"],
+        "cheese": ["Proef Mozzarella", "Proef Jong komijn 48+ plakken"], "leaf": ["Proef Basilicum", "Proef Babyspinazie"], "carrot": ["Proef Worteltjes", "Proef Champignons", "Proef Courgette"],
+        "tomato": ["Proef Trostomaten"], "potato": ["Proef Aardappelen kruimig"], "apple": ["Proef Mango", "Proef Granaatappel"], "sweet": ["Proef Rietsuiker", "Proef Speculaaskoek"], "bread": ["Proef Stokbrood"],
         "block": ["Proef Zachte tofu"], "general": ["Proef Iets", "", "Proef Afwasmiddel citroen", "Proef Knoflookpers", "Proef Hapje kip 8m+", "Proef Handzeep melk"],
     }.items():
         for name in names:
