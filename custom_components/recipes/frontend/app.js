@@ -1378,6 +1378,41 @@ function ahListUrl(products) {
   return `https://www.ah.nl${AH_LIST_PATH}?` + products.filter((p) => p.packs > 0).map((p) => `p=${p.id}:${p.packs}`).join("&");
 }
 // <<< ah link
+// Line icons for products without a picture. The names are ICONS in ah_look.py, which chooses one.
+const AH_ICONS = {
+  general: '<path d="M4 9.5h16l-1.6 8.6a2 2 0 0 1-2 1.6H7.6a2 2 0 0 1-2-1.6zM8 9.5l3-5.5M16 9.5L13 4M9.5 13v3.5M14.5 13v3.5"/>',
+  soup: '<path d="M3.5 11.5h17a8.5 7.5 0 0 1-5.5 7v1H9v-1a8.5 7.5 0 0 1-5.5-7zM9 8.5c-1-1.3 1-2 0-3.5M14 8.5c-1-1.3 1-2 0-3.5"/>',
+  jar: '<path d="M7.5 3.5h9v3h-9zM8 6.5c-1.8 1-2.5 2-2.5 4v7a3 3 0 0 0 3 3h7a3 3 0 0 0 3-3v-7c0-2-.7-3-2.5-4M5.5 11.5h13M5.5 16.5h13"/>',
+  bottle: '<path d="M10 3h4v4.5c0 1.5 2.5 2.2 2.5 5V19a2 2 0 0 1-2 2h-5a2 2 0 0 1-2-2v-6.5c0-2.8 2.5-3.5 2.5-5zM10 5.5h4M7.5 13.5h9"/>',
+  drink: '<path d="M6 7.5h12l-1.3 12a1.5 1.5 0 0 1-1.5 1.5H8.8a1.5 1.5 0 0 1-1.5-1.5zM6.5 12h11M12.5 7.5l1.5-5h3"/>',
+  sweet: '<rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M12 3.5v17M5 9.2h14M5 14.8h14"/>',
+  bag: '<path d="M6.5 3.5h11L16.8 7c1.7 4 1.7 9 .7 13.5h-11C5.5 16 5.5 11 7.2 7zM7.2 7h9.6M9.5 13.5h5"/>',
+  spice: '<path d="M8.5 8.5h7l1.5 10a2 2 0 0 1-2 2.2H9a2 2 0 0 1-2-2.2zM8.5 8.5V6.3a3.5 3 0 0 1 7 0v2.2M11 5.6h.01M13 5.6h.01M7.6 14h8.8"/>',
+  carrot: '<path d="M14.5 9.5c-2-2-4.5-1-5.5 1.2L4 20l9.3-5c2.2-1 3.2-3.5 1.2-5.5zM14.5 9.5L20 8M14.5 9.5L16 4M14.5 9.5l3.7-3.7M10 11.5l1.5 1.5M7.5 15.5L9 17"/>',
+  leaf: '<path d="M5 19c-1.5-8 4-14.5 15-14.5C20.5 14 14.5 20.5 7 18M4 21c2-5 5.5-8.5 10.5-11"/>',
+  onion: '<path d="M12 7c4.5 1.5 7.5 4 7.5 7.5S16 20 12 20s-7.5-2-7.5-5.5S7.5 8.5 12 7zM12 7c0-1.5-.5-2.5-1.5-4M12 7c0-1.5.7-2.5 2-3.5M12 7c-2.5 3.5-3 8.5-1 13M12 7c2.5 3.5 3 8.5 1 13"/>',
+  pepper: '<path d="M14.5 7c3.5 0 5 2.2 4.5 5.5-.7 5-6.5 8-15 7.5 5-1.5 6.8-4 7.2-7.5.3-3 .8-5.5 3.3-5.5zM11.8 9.5c1.5-1.2 4.5-1.3 6.5.3M15 7c0-1.7.7-3 2.5-3.8"/>',
+  tomato: '<path d="M12 7.5c4.5-1.5 8 1.5 8 6s-3.5 7-8 7-8-2.5-8-7 3.5-7.5 8-6zM12 7.5V4M12 7.5L8.5 6M12 7.5L15.5 6M12 7.5l-2 2.5M12 7.5l2 2.5"/>',
+  potato: '<path d="M7 7.5c3-3.5 8.5-4 11.5-.5 2.5 3 1.5 6.5-.5 9.5-2.5 3.7-7.5 4.5-11 2.5C2.5 16.5 4 11 7 7.5zM10 9.5l.5.5M15 9l.5.5M9 14.5l.5.5M14 14l.5.5"/>',
+  apple: '<path d="M12 8c2-1.5 7-1.5 7.5 3.5.4 4.5-2.5 9-5 9-1 0-1.5-.5-2.5-.5s-1.5.5-2.5.5c-2.5 0-5.4-4.5-5-9C5 6.5 10 6.5 12 8zM12 8c0-2 .5-3.5 2.5-5"/>',
+  citrus: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="5.8"/><path d="M12 6.2v11.6M7 9.1l10 5.8M17 9.1L7 14.9"/>',
+  meat: '<path d="M5 8.5C7 4 15 3 18.5 7c3 3.5 1 8-2.5 8.5-2.5.4-3 1.5-4.5 3.5-2 2.5-6 1.5-7-2-.8-2.8-.7-5.5.5-8.5z"/><circle cx="14" cy="9.5" r="1.9"/>',
+  chicken: '<path d="M11 14.5C8.5 12 9 7.5 12 5s6.5-2 8 0 1.5 5-1 8-6.5 3.5-8 1.5zM11 14.5l-4.2 4.2M9.5 13l-4.2 4.2a1.8 1.8 0 1 0-1.3 2.3 1.8 1.8 0 1 0 2.8.8z"/>',
+  fish: '<path d="M3.5 12c3-4.5 8.5-6 13-2l4-3.5c-.8 3.5-.8 7.5 0 11l-4-3.5c-4.5 4-10 2.5-13-2zM7.5 11.3h.01M11 9.3c.8 1.7.8 3.7 0 5.4"/>',
+  egg: '<path d="M12 3.5c3.5 0 6.5 5.5 6.5 10a6.5 7 0 0 1-13 0c0-4.5 3-10 6.5-10zM9 13.5c0-2 .7-3.7 1.7-5"/>',
+  cheese: '<path d="M3.5 11.5L14 5c4 .5 6.5 3 6.5 6.5zM3.5 11.5h17v7h-17zM8 15h.01M12.5 16h.01M16.5 14.3h.01M13.5 8.8h.01"/>',
+  milk: '<path d="M8.5 3h7v3l2 3.5V21h-11V9.5l2-3.5zM8.5 6h7M6.5 9.5h11M6.5 16h11"/>',
+  bread: '<path d="M6.5 5h11a3.3 3.3 0 0 1 1.5 6.2V19a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-7.8A3.3 3.3 0 0 1 6.5 5zM9.5 9.5l-1 2M13 9.5l-1 2M16.5 9.5l-1 2"/>',
+  bowl: '<path d="M3.5 12h17c0 4-2.5 6.7-5.5 7.5v1H9v-1c-3-.8-5.5-3.5-5.5-7.5zM6 12c.5-3 3-4.5 6-4.5s5.5 1.5 6 4.5M14 7.5L20 3M11.5 7.5L17.5 2.5"/>',
+  beans: '<path d="M3.5 18.5C4 10 10 4.5 19 4.5c1.5 9-5 15.5-15.5 14zM19 4.5L21 3"/><circle cx="8.3" cy="15" r="1.6"/><circle cx="11.9" cy="11.7" r="1.9"/><circle cx="15.6" cy="8.2" r="1.6"/>',
+  block: '<path d="M4 9.5L12 6l8 3.5v6L12 19l-8-3.5zM4 9.5l8 3.5 8-3.5M12 13v6"/>',
+};
+// The square before a product. The picture lies over nothing but the light tile; when it can't be
+// loaded, openAhProducts takes it off and the icon shows. The tile keeps its size all along.
+function ahTile(icon, picture) {
+  return `<span class="ah-tile ${picture ? "photo" : ""}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${AH_ICONS[icon] || AH_ICONS.general}</svg>${
+    picture ? `<img alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${esc(picture)}">` : ""}</span>`;
+}
 const euro = (n) => "€ " + n.toFixed(2).replace(".", ",");
 const AH_STAGE = { products: "Getting the AH products…", words: "Searching for your ingredients…", choose: "Choosing products…" };
 const AH_WHY = { not_at_ah: "Not at AH", none: "No product found", choose: "Choose a product" };
@@ -1389,6 +1424,24 @@ function openAhProducts(sh, r, rows, factor, units) {
   const byLine = new Map(rows.map((x) => [Number(x.key), x]));
   const mine = new Map(); // packs set with the stepper, by product
   let data = null, listY = 0;
+  const broken = new Set(); // pictures that did not load: their icon from now on
+  const tile = (icon, picture) => ahTile(icon, broken.has(picture) ? null : picture);
+  // "error" does not bubble, so it is caught on the way down
+  if (box._broken) box.removeEventListener("error", box._broken, true);
+  box._broken = (e) => {
+    const img = e.target.closest?.(".ah-tile img");
+    if (!img) return;
+    broken.add(img.getAttribute("src"));
+    img.parentElement.classList.remove("photo");
+    img.remove();
+  };
+  box.addEventListener("error", box._broken, true);
+  // Drawing the list again (a tap on the stepper) keeps the loaded pictures, so nothing flashes.
+  const redraw = (html) => {
+    const had = new Map($$(".ah-tile img", box).map((img) => [img.getAttribute("src"), img]));
+    box.innerHTML = html;
+    $$(".ah-tile img", box).forEach((img) => { const old = had.get(img.getAttribute("src")); if (old) { had.delete(img.getAttribute("src")); img.replaceWith(old); } });
+  };
   const firstY = sh.scrollTop;
   const open = () => sh.isConnected && !box.classList.contains("hidden") && box._r === byLine; // not closed, not gone back
   const head = (title) => `<div class="ah-head"><button class="icon-btn press" data-a="back" aria-label="Back">${I.back}</button><h3>${title}</h3></div>`;
@@ -1429,23 +1482,23 @@ function openAhProducts(sh, r, rows, factor, units) {
     const row = (p) => {
       const why = [p.unsure ? "is this the right product?" : "", ...(mine.has(p.id) ? [] : p.check)].filter(Boolean);
       return `<li class="ah-item ${p.packs ? "" : "off"}" data-p="${p.id}">
-        <button class="ah-main" data-a="pick" aria-label="Change ${esc(p.name)}"><b>${esc(p.name)}</b>
+        <button class="ah-main" data-a="pick" aria-label="Change ${esc(p.name)}">${tile(p.icon, p.picture)}<span class="ah-txt"><b>${esc(p.name)}</b>
           <span class="ah-sub">${[p.size, p.price == null ? "no price" : euro(p.price)].filter(Boolean).map(esc).join(" · ")}</span>
           ${p.lines.map((i) => `<span class="ah-for">${esc(lineText(i))}</span>`).join("")}
-          ${why.length ? `<span class="ah-check"><b>Check</b> ${esc(why.join(" · "))}</span>` : ""}</button>
+          ${why.length ? `<span class="ah-check"><b>Check</b> ${esc(why.join(" · "))}</span>` : ""}</span></button>
         <div class="stepper"><button data-a="less" aria-label="One pack less" ${p.packs ? "" : "disabled"}>${I.minus}</button><span aria-label="Packs">${p.packs}</span><button data-a="more" aria-label="One pack more" ${p.packs < 99 ? "" : "disabled"}>${I.plus}</button></div></li>`;
     };
-    box.innerHTML = `${head("Albert Heijn")}
+    redraw(`${head("Albert Heijn")}
       ${data.ai === "failed" && data.missing.length ? `<p class="hint ah-failed">The AI didn't answer, so nothing was chosen for you. Tap an ingredient to choose from the search results.</p>` : ""}
       ${chosen.length ? `<ul class="ah-list">${chosen.map(row).join("")}</ul>` : ""}
       ${data.missing.length ? `<div class="sub-h">Without a product</div>
-        <ul class="ah-list">${data.missing.map((m) => `<li class="ah-item"><button class="ah-main" data-a="find" data-i="${m.i}"><b>${esc(lineText(m.i))}</b><span class="ah-sub">${AH_WHY[m.why]}</span></button></li>`).join("")}</ul>
+        <ul class="ah-list">${data.missing.map((m) => `<li class="ah-item"><button class="ah-main" data-a="find" data-i="${m.i}"><span class="ah-txt"><b>${esc(lineText(m.i))}</b><span class="ah-sub">${AH_WHY[m.why]}</span></span></button></li>`).join("")}</ul>
         <div class="actions"><button class="btn plain press" data-a="rest">Add ${data.missing.length === 1 ? "this" : `these ${data.missing.length}`} to Home Assistant list</button></div>` : ""}
       ${chosen.length ? `<div class="ah-total"><span>Estimated total</span><b>${euro(total)}</b></div>
         <p class="ah-date">${unpriced ? `${unpriced} without a price. ` : ""}Products and prices downloaded on ${esc(day)}</p>
         <div class="actions stack"><a class="btn primary press ${buy.length ? "" : "off"}" id="ah-open" target="_blank" rel="noopener"${buy.length ? ` href="${esc(ahListUrl(buy))}"` : ' aria-disabled="true"'}>Open in Albert Heijn</a>
         <button class="btn plain press" data-a="copy" ${buy.length ? "" : "disabled"}>${I.copy}Copy link</button></div>
-        <p class="hint ah-note">The link asks Albert Heijn to put these on your list. Check there that they arrived.</p>` : ""}`;
+        <p class="hint ah-note">The link asks Albert Heijn to put these on your list. Check there that they arrived.</p>` : ""}`);
     $('[data-a="back"]', box).onclick = toFirst;
     $$("[data-p]", box).forEach((li) => {
       const p = chosen.find((x) => x.id === Number(li.dataset.p));
@@ -1478,7 +1531,7 @@ function openAhProducts(sh, r, rows, factor, units) {
     const on = new Set(groups.keys());
     const short = [...new Map(lines.flatMap((i) => data.shortlists[i] || []).map((p) => [p[0], p])).values()];
     const back = () => { products(); sh.scrollTop = listY; };
-    const rowsHTML = (list, empty) => (list.length ? list.map(([id, name, size, price]) => `<button data-id="${id}" ${id === current ? 'aria-current="true"' : ""}><span><b>${esc(name)}</b><span class="ah-sub">${[size, price == null ? "no price" : euro(price)].filter(Boolean).map(esc).join(" · ")}</span></span>${id === current ? I.check : ""}</button>`).join("") : `<p class="hint">${empty}</p>`);
+    const rowsHTML = (list, empty) => (list.length ? list.map(([id, name, size, price, icon, picture]) => `<button data-id="${id}" ${id === current ? 'aria-current="true"' : ""}>${tile(icon, picture)}<span class="ah-txt"><b>${esc(name)}</b><span class="ah-sub">${[size, price == null ? "no price" : euro(price)].filter(Boolean).map(esc).join(" · ")}</span></span>${id === current ? I.check : ""}</button>`).join("") : `<p class="hint">${empty}</p>`);
     box.innerHTML = `${head("Choose a product")}
       ${groups.size > 1 ? `<p class="hint">Change it for</p><div class="ah-which">${[...groups].map(([key, is]) => `<button class="chip press on" data-key="${esc(key)}" aria-pressed="true">${esc(byLine.get(is[0]).it.name)}</button>`).join("")}</div>`
         : `<p class="hint">${lines.map((i) => esc(lineText(i))).join("<br>")}</p>`}

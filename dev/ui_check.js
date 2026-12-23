@@ -1000,7 +1000,7 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   await ctx.route(/ah\.nl/, (route) => { fails.push('ah.nl was opened'); route.abort(); });
   const fresh = await api_('', 'POST', { text: 'Noodle bowl is a test recipe with enough words to be read by the fake AI', force: true });
   for (let i = 0; i < 60 && (await api_('/' + fresh.id, 'GET')).status !== 'ready'; i++) await page.waitForTimeout(250);
-  await page.evaluate(() => fetch('/api/services/fake_ai/ah_test?return_response', { method: 'POST', body: '{"forget_matches": true}',
+  await page.evaluate(() => fetch('/api/services/fake_ai/ah_test?return_response', { method: 'POST', body: '{"forget_matches": true, "forget_pictures": true}',
     headers: { Authorization: 'Bearer ' + JSON.parse(localStorage.getItem('recipes.auth')).access, 'Content-Type': 'application/json' } }));
   const L = (line) => ({ line });
   await api_('/' + fresh.id, 'PATCH', { title: 'Noodle bowl', servings: 4, ingredient_groups: [
@@ -1018,8 +1018,46 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   ok((await page.$$eval('#shop-pick .actions .btn', (l) => l.map((x) => x.textContent))).join(';') === 'Choose AH products;Add to Home Assistant list', 'AH: two actions');
   await page.$eval('.sheet', (s) => s.scrollTo(0, 9999));
   await shot('56-ah-1-list');
+  // pictures: one that loads late, some broken, the rest gets icons. Invented, and answered here.
+  const PIC = (name) => `https://static.ah.nl/dam/product/AHI_TEST_${name}?fileType=binary`;
+  const pack = (w, h, c) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" rx="30" fill="${c}"/><rect x="${w * 0.15}" y="${h * 0.4}" width="${w * 0.7}" height="${h * 0.25}" fill="#fff"/></svg>`;
+  const asked = [];
+  let slow;
+  const late = new Promise((r) => { slow = r; });
+  const answer = async (route) => {
+    const u = route.request().url();
+    asked.push([u, route.request().headers().referer]);
+    if (u.includes('BROKEN')) return route.fulfill({ status: 404, body: '' });
+    if (u.includes('LATE')) await late;
+    return route.fulfill({ contentType: 'image/svg+xml', body: u.includes('WIDE') ? pack(800, 300, '#c23') : pack(300, 800, '#2a7d4f') });
+  };
+  await ctx.route(/static\.ah\.nl/, answer);
+  const imported = await page.evaluate((pictures) => fetch('/api/services/recipes/set_ah_pictures?return_response', { method: 'POST', body: JSON.stringify({ pictures }),
+    headers: { Authorization: 'Bearer ' + JSON.parse(localStorage.getItem('recipes.auth')).access, 'Content-Type': 'application/json' } }).then((r) => r.json()),
+  { wi900010: PIC('LATE'), wi900006: PIC('BROKEN'), wi900014: PIC('TALL'), wi900013: PIC('WIDE'), wi900032: PIC('BROKEN2') });
+  ok(imported.service_response?.total === 5, `AH: pictures imported ${JSON.stringify(imported)}`);
   await page.click('#shop-ah');
   await page.waitForSelector('#ah .ah-item');
+  const tops = () => page.$$eval('#ah .ah-item', (l) => l.map((x) => Math.round(x.getBoundingClientRect().top)).join());
+  const placed = await tops();
+  const tileOf = (name) => page.locator('#ah .ah-item', { hasText: name }).first().locator('.ah-tile').evaluate((t) => ({
+    photo: t.classList.contains('photo'), img: !!t.querySelector('img')?.naturalWidth, icon: getComputedStyle(t.querySelector('svg')).visibility, w: t.offsetWidth, h: t.offsetHeight }));
+  await page.waitForFunction(() => document.querySelectorAll('#ah .ah-tile img').length === 2); // the broken one is gone
+  // the stepper while a picture is still coming: packs and focus stay when it arrives
+  const chicken = page.locator('#ah .ah-item', { hasText: 'Kipdijfilet' });
+  const packs = async () => Number(await chicken.locator('.stepper span').textContent());
+  const start = await packs(), checked = await chicken.locator('.ah-check').count();
+  await chicken.locator('[data-a="more"]').click();
+  const moved = await tops(); // "Check" goes once you set the packs yourself
+  slow();
+  await page.waitForFunction(() => [...document.querySelectorAll('#ah .ah-tile img')].every((i) => i.naturalWidth));
+  ok((checked || moved === placed) && (await tops()) === moved && (await packs()) === start + 1 && await page.evaluate(() => document.activeElement?.dataset.a === 'more'), 'AH: a late or broken picture moves nothing, packs and focus stay');
+  await chicken.locator('[data-a="less"]').click();
+  const looks = [await tileOf('Kipdijfilet'), await tileOf('Knoflook'), await tileOf('Gele uien')];
+  const noPhoto = { photo: false, img: false, icon: 'visible', w: 60, h: 60 };
+  ok(JSON.stringify(looks) === JSON.stringify([{ photo: true, img: true, icon: 'hidden', w: 60, h: 60 }, noPhoto, noPhoto]), `AH: photo, broken photo and icon ${JSON.stringify(looks)}`);
+  const attrs = await page.$$eval('#ah .ah-tile img', (l) => l.map((i) => [i.getAttribute('alt'), i.loading, i.referrerPolicy].join('|')));
+  ok(attrs.every((a) => a === '|lazy|no-referrer') && asked.every(([, ref]) => !ref) && asked.filter(([u]) => u.includes('TEST_BROKEN?')).length === 1, `AH: lazy, no referrer, a broken one is asked for once ${attrs} ${asked.length}`);
   await page.waitForTimeout(300);
   await shot('57-ah-2-products');
   const item = (name) => page.locator('#ah .ah-item', { hasText: name }).first();
@@ -1042,6 +1080,8 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   await shot('59-ah-4-choose');
   await page.fill('#ah-q', 'citroen');
   await page.waitForFunction(() => document.querySelector('#ah-results button b')?.textContent === 'Proef Citroen');
+  await page.waitForFunction(() => document.querySelector('#ah-results .ah-tile') && !document.querySelector('#ah-results img')); // its picture is broken
+  ok(await page.$eval('#ah-results .ah-tile', (t) => t.offsetWidth === 44 && t.offsetHeight === 44 && !t.classList.contains('photo')), 'AH: smaller tiles, and an icon for a broken picture, in the search');
   await shot('60-ah-5-search');
   await page.fill('#ah-q', '');
   await page.locator('#ah-results button', { hasText: 'light' }).click();
@@ -1062,6 +1102,7 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   // landscape, on another device
   const wide = await browser.newContext({ viewport: { width: 1180, height: 760 }, colorScheme: 'dark', baseURL: BASE });
   await wide.route(/ah\.nl/, (route) => { fails.push('ah.nl was opened'); route.abort(); });
+  await wide.route(/static\.ah\.nl/, answer);
   await wide.addInitScript((r) => localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })), refresh);
   const wp = await wide.newPage();
   wp.on('pageerror', (e) => errors.push(String(e)));
@@ -1071,6 +1112,8 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   await wp.screenshot({ path: path.join(out, '61-ah-landscape-list.png') });
   await wp.click('#shop-ah');
   await wp.waitForSelector('#ah .ah-item');
+  await wp.waitForFunction(() => document.querySelectorAll('#ah .ah-tile img').length === 1 && document.querySelector('#ah .ah-tile img').naturalWidth);
+  ok(await wp.$$eval('#ah .ah-tile', (l) => l.length > 5 && l.every((t) => t.offsetWidth === 60 && t.offsetHeight === 60)), 'AH: tiles on the wide screen');
   await wp.waitForTimeout(400);
   await wp.screenshot({ path: path.join(out, '62-ah-landscape-products.png') });
   ok((await wp.$eval('#ah-open', (a) => a.href)).startsWith('https://www.ah.nl/mijnlijst/add-multiple?p='), 'AH: the same link on a laptop');

@@ -128,6 +128,16 @@
           "description": "Empty the log after returning it."
         }
       }
+    },
+    "set_ah_pictures": {
+      "name": "Set Albert Heijn pictures",
+      "description": "Add links to product pictures for the shopping sheet, at most 500 at a time. What is already saved stays. Nothing is saved when one of them is not valid. Admins only.",
+      "fields": {
+        "pictures": {
+          "name": "Pictures",
+          "description": "Product ID (like wi123) with a link under https://static.ah.nl/dam/product/. An empty value (null) removes the picture."
+        }
+      }
     }
   }
 }

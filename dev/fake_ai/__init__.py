@@ -8,7 +8,7 @@ async def async_setup(hass, config):
     ah.PRODUCTS_URL = "http://127.0.0.1:8000/ah.json"
     ah_products.MIN_PRODUCTS = 20
     async def ah_test(call):
-        """For e2e.py: how often the AI was asked, and the list: its file, forget the copy, or make it old; or forget the saved matches."""
+        """For e2e.py: how often the AI was asked, and the list: its file, forget the copy, or make it old; or forget the saved matches or pictures."""
         products = hass.data["recipes"].ah.products
         if "file" in call.data:
             ah.PRODUCTS_URL = "http://127.0.0.1:8000/" + call.data["file"]
@@ -19,10 +19,19 @@ async def async_setup(hass, config):
             products._tried = -1e9
         if call.data.get("forget_matches"):
             hass.data["recipes"].store.ah_matches.clear()
+        if call.data.get("forget_pictures"):
+            await hass.data["recipes"].ah.pictures._store.async_save({"pictures": {}})
+            hass.data["recipes"].ah.pictures._links = None  # read from disk again
         if products._refreshing:
             await products._refreshing
         return {"ai_calls": hass.data["fake_ai_last"].get("ah_calls", 0), "checked": (products._data or {}).get("checked")}
     hass.services.async_register(DOMAIN, "ah_test", ah_test, supports_response=SupportsResponse.ONLY)
+    async def guest_token(call):
+        """An access token of a user who is not an admin."""
+        guest = next((u for u in await hass.auth.async_get_users() if u.name == "Guest"), None) or await hass.auth.async_create_user("Guest", group_ids=["system-users"])
+        token = await hass.auth.async_create_refresh_token(guest, client_id="http://127.0.0.1:8123/")
+        return {"token": hass.auth.async_create_access_token(token)}
+    hass.services.async_register(DOMAIN, "guest_token", guest_token, supports_response=SupportsResponse.ONLY)
     hass.data["fake_ai_last"] = {}
     if not hass.config_entries.async_entries(DOMAIN):
         hass.async_create_task(hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_IMPORT}, data={}))

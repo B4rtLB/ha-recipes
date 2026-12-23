@@ -82,3 +82,10 @@ amount_log:
       default: false
       selector:
         boolean:
+set_ah_pictures:
+  fields:
+    pictures:
+      required: true
+      example: '{"wi123": "https://static.ah.nl/dam/product/EXAMPLE"}'
+      selector:
+        object:

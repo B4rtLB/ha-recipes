@@ -15,6 +15,7 @@ from homeassistant.exceptions import ServiceValidationError
 import voluptuous as vol
 
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.service import async_register_admin_service
 
 from . import check, edit, export, sources
 from .ah import AhShopping
@@ -224,6 +225,26 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             vol.Optional("clear", default=False): cv.boolean,
         }),
         supports_response=SupportsResponse.ONLY,
+    )
+
+    async def set_ah_pictures(call: ServiceCall) -> ServiceResponse:
+        """Add your own links to product pictures. Nothing is fetched."""
+        data: RecipesData | None = hass.data.get(DOMAIN)
+        if data is None:
+            raise ServiceValidationError("Recipes is not set up")
+        try:
+            return await data.ah.pictures.async_set(call.data["pictures"])
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        "set_ah_pictures",
+        set_ah_pictures,
+        # ah_look.clean_pictures checks it, and names the problem
+        schema=vol.Schema({vol.Required("pictures"): object}),
+        supports_response=SupportsResponse.OPTIONAL,
     )
 
     hass.services.async_register(

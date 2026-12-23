@@ -401,7 +401,7 @@ def groups(*names):
     items = [i for g in req("GET", url)[1]["ingredient_groups"] for i in g["items"]]
     return [{"i": n, "name": i["name"]} for n, i in enumerate(items)]
 lines = groups(*(f"{x} {key}" for x in ("400 ml coconut milk", "3 onions", "2 cloves garlic", "200 g mystery", "1 bunch thai basil")))
-asked = ah_test()["ai_calls"]
+asked = ah_test(forget_pictures=True)["ai_calls"]
 s, r = ah(url + "/ah", {"servings": 8, "lines": lines})
 ok(ah_test()["ai_calls"] - asked == 2, "a first match takes two AI calls")
 ok(s == 200 and r["ai"] == "ok" and r["fetched"], f"AH products {s} {str(r)[:200]}")
@@ -444,6 +444,31 @@ s, r = ah(url + "/ah", {"lines": lines}); ok(s == 200 and r["products"], f"the n
 time.sleep(1.5)
 disk = json.loads((CONFIG / ".storage" / "recipes.recipes").read_text())["data"]
 ok(disk["ah_matches"][f"coconut milk {key}"]["by"] == "you" and disk["ah_matches"][f"garlic {key}"]["by"] == "ai" and "products" not in disk, "matches saved, products not in the recipes' Store")
+# product pictures: links you import yourself, sent with the products (only their text, nothing is fetched)
+def pictures(value, token=None):
+    s, r, _ = req("POST", "/api/services/recipes/set_ah_pictures?return_response", {"pictures": value}, headers={"Authorization": "Bearer " + token} if token else None, auth=not token)
+    return s, r["service_response"] if s == 200 else r
+photo = lambda name: f"https://static.ah.nl/dam/product/AHI_TEST_{name}?fileType=binary"
+garlic = r["products"][0]["id"]
+ok(r["products"][0]["icon"] == "onion" and r["products"][0]["picture"] is None, f"an icon without a picture {r['products'][0]}")
+s, p = pictures({f"wi{garlic}": photo("A"), "wi900013": photo("B")}); ok(s == 200 and p == {"saved": 2, "removed": 0, "total": 2}, f"pictures imported {s} {p}")
+s, p = pictures({"wi900032": photo("C")}); ok(p == {"saved": 1, "removed": 0, "total": 3}, f"a second import adds {p}")
+s, p = pictures({"wi900032": None, "wi5": None}); ok(p == {"saved": 0, "removed": 1, "total": 2}, f"null removes one {p}")
+s, p = pictures({"wi900001": photo("D"), "wi900002": "https://example.com/x.jpg"}); ok(s == 400 and pictures({})[1]["total"] == 2, f"one bad link: nothing saved {s}")
+guest = req("POST", "/api/services/fake_ai/guest_token?return_response", {})[1]["service_response"]["token"]
+ok(req("GET", "/api/recipes", headers={"Authorization": "Bearer " + guest}, auth=False)[0] == 200, "the guest can use the app")
+s, p = pictures({"wi900001": photo("D")}, guest); ok(s == 401 and pictures({})[1]["total"] == 2, f"only an admin can import {s}")
+ah_test(old=True)
+s, r = ah(url + "/ah", {"lines": lines}); now = ah_test()["checked"]
+ok(now > "2026-01-02" and pictures({})[1]["total"] == 2, f"the pictures survive a product refresh {now}")
+s, r = ah(url + "/ah", {"lines": lines})
+ok(r["products"][0]["picture"] == photo("A") and r["shortlists"]["0"][0][4:] == ["onion", photo("A")], f"picture with the product and the shortlist {r['products'][0]}")
+s, c, _ = plan({"lines": r["lines"], "choice": {"lines": [0], "product": garlic}}); ok(s == 200 and c["products"][0]["picture"] == photo("A"), "and after a choice")
+s, r, _ = req("POST", "/api/recipes/ah/search", {"q": "kokosmelk"}); ok({x[0]: x[5] for x in r["products"]}[900013] == photo("B"), "and in the search")
+time.sleep(1.5)
+kept_pictures = json.loads((CONFIG / ".storage" / "recipes.ah_pictures").read_text())["data"]["pictures"]
+ok(kept_pictures == {str(garlic): photo("A"), "900013": photo("B")}, f"in their own Store {kept_pictures}")
+ah_test(forget_pictures=True)
 req("PATCH", url, {"ingredient_groups": kept["ingredient_groups"], "servings": kept["servings"]})
 
 # app shell

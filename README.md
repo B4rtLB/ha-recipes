@@ -19,7 +19,7 @@ Home Assistant does the work in the background:
 - **Landscape** (kitchen screen, laptop, phone on its side): the recipe on the left, the video or the ingredients fixed on the right.
 - **Editing**: one typed line per ingredient, drag to reorder, copy sections and steps between recipes; your version and the original are both kept.
 - **Shopping list**: sends the ingredients you still need to a Home Assistant to-do list; pantry staples are listed but not selected.
-- **Albert Heijn** (Netherlands): matches the ingredients to Albert Heijn products with a number of packs, and opens a link that asks ah.nl to put them on your list. A link, because Albert Heijn has no public API: no login or token is needed, and prices are estimates. Product data: [Checkjebon](https://github.com/supermarkt/checkjebon) (MIT).
+- **Albert Heijn** (Netherlands): matches the ingredients to Albert Heijn products with a number of packs, and opens a link that asks ah.nl to put them on your list. A link, because Albert Heijn has no public API: no login or token is needed, and prices are estimates. Products show an icon, or a picture if you import links to them with `recipes.set_ah_pictures`. Product data: [Checkjebon](https://github.com/supermarkt/checkjebon) (MIT).
 - **Share as PDF**: the recipe with its picture in the app's style and a link to the original.
 - Timer buttons start a timer in the iOS Clock app through the *Recipe Timer* shortcut. Keeps the screen on while cooking; works offline for recipes you opened before.
 - Signs in with your normal Home Assistant account (HA's own OAuth), at home and through Nabu Casa.
@@ -57,7 +57,7 @@ All endpoints need a Home Assistant token, except the webhook and the app shell.
 | GET, POST | `/api/recipes/{id}/debug`, `…/debug/rerun`, `…/debug/apply` | developer view (admin) |
 | POST | `/api/webhook/{webhook_id}` | share-sheet endpoint (JSON, form, or a raw image or PDF body) |
 
-Services: `recipes.add` (`url`), `recipes.status`, `recipes.get` (`id` or `this_week`: the ingredients and steps as stored, read-only), `recipes.retry`, `recipes.delete`, `recipes.set_tags`, `recipes.amount_log` (where the parser and the AI read an amount differently).
+Services: `recipes.add` (`url`), `recipes.status`, `recipes.get` (`id` or `this_week`: the ingredients and steps as stored, read-only), `recipes.retry`, `recipes.delete`, `recipes.set_tags`, `recipes.amount_log` (where the parser and the AI read an amount differently), `recipes.set_ah_pictures` (admins: add links to product pictures, `{"wi123": "https://static.ah.nl/dam/product/…"}`; null removes one).
 
 Recipes are stored in Home Assistant's own storage; media lives in `/media/recipes/<title>-<id>/`, outside the config folder, so it doesn't bloat config backups.
 

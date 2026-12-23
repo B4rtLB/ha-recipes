@@ -964,6 +964,51 @@ def ah_cases():
     yield "ah prompt: pick", match.pick_prompt(asked, [[900024]], index).splitlines()[-1], "900024 | Proef Bosui | per bosje | 0.85"
 
 
+def ah_look_cases():
+    """The pictures you import and the icons for the rest (ah_look.py). Invented links and names."""
+    look = pure_package("ah_look")
+    good = "https://static.ah.nl/dam/product/AHI_TEST"
+
+    def clean(value):
+        try:
+            return look.clean_pictures(value)
+        except ValueError as err:
+            return f"refused: {err}"
+
+    yield "ah pictures: good ones", clean({"wi1": good, "wi123456789": good + "?revLabel=1&rendition=800x800_JPG_Q90&fileType=binary", "wi7": None}), \
+        {"1": good, "123456789": good + "?revLabel=1&rendition=800x800_JPG_Q90&fileType=binary", "7": None}
+    yield "ah pictures: none", clean({}), {}
+    for key in ("1", "wi", "wi0", "wi012", "WI1", "wi1 ", "wi1\n", "wi-1", "wi1x", "wi1234567890", "wi\u0661", "", 5):
+        yield f"ah pictures: ID {key!r} refused", str(clean({"wi2": good, key: good})).startswith("refused: Not a product ID"), True
+    for link in ("http://static.ah.nl/dam/product/A", "https://www.ah.nl/dam/product/A", "https://static.ah.nl/dam/product/", "https://static.ah.nl/dam/other/A",
+                 "https://static.ah.nl.example.com/dam/product/A", "https://static.ah.nl@example.com/dam/product/A", "https://static.ah.nl:8443/dam/product/A",
+                 "https://static.ah.nl/dam/product/../x", "https://static.ah.nl/dam/product/a/%2e%2e/x", "https://static.ah.nl/dam/product/a/%252e%252e/x",
+                 good + '"onerror="x', good + " x", good + "\n", good + "#x", good + "<b>", good + "a" * 500, "//static.ah.nl/dam/product/A", "javascript:x", "", 5, False, [good]):
+        got = str(clean({"wi2": good, "wi3": link}))
+        yield f"ah pictures: link {str(link)[:60]!r} refused, by name", got.startswith("refused: wi3: not a link"), True
+    yield "ah pictures: not an object", [str(clean(x))[:7] for x in ([], None, "x", 5)], ["refused"] * 4
+    yield "ah pictures: at most 500", [str(clean({f"wi{i}": good for i in range(1, n + 1)}))[:7] == "refused" for n in (500, 501)], [False, True]
+    saved = {"1": "a", "2": "b"}
+    yield "ah pictures: added to what is there", look.merge(saved, {"2": "c", "3": "d", "1": None, "9": None}), ({"2": "c", "3": "d"}, {"saved": 2, "removed": 1, "total": 2})
+    yield "ah pictures: the old ones are not touched", saved, {"1": "a", "2": "b"}
+
+    for icon, names in {
+        "onion": ["Proef Knoflook", "Proef Gele uien"], "jar": ["Proef Knoflooksaus", "Proef Kokosmelk", "Proef Pindakaas"], "soup": ["Proef Tomatensoep", "Proef Soep kip"],
+        "bag": ["Proef Chips paprika", "Proef Tarwebloem"], "pepper": ["Proef Paprika rood", "Proef Rode peper"], "spice": ["Proef Zwarte peper", "Proef Komijn gemalen"],
+        "chicken": ["Proef Kipdijfilet", "Proef Kipdijfiletreepjes", "Proef Kip gehakt"], "meat": ["Proef Gehakt met ui"], "fish": ["Proef Zalmfilet", "Proef Tonijn in olijfolie"],
+        "bottle": ["Proef Olijfolie mild"], "drink": ["Proef Citroenthee", "Proef Citroensap"], "citrus": ["Proef Citroen"], "bowl": ["Proef Basmatirijst", "Proef Verse noedels"],
+        "milk": ["Proef Roomboter ongezouten", "Proef Yoghurt 0% suiker"], "beans": ["Proef Gezouten cashewnoten", "Proef Zwarte bonen"], "egg": ["Proef Scharreleieren"],
+        "cheese": ["Proef Mozzarella", "Proef Jong komijn 48+ plakken"], "leaf": ["Proef Basilicum", "Proef Babyspinazie"], "carrot": ["Proef Worteltjes", "Proef Champignons"],
+        "tomato": ["Proef Trostomaten"], "potato": ["Proef Aardappelen kruimig"], "apple": ["Proef Mango"], "sweet": ["Proef Rietsuiker"], "bread": ["Proef Stokbrood"],
+        "block": ["Proef Zachte tofu"], "general": ["Proef Iets", "", "Proef Afwasmiddel citroen", "Proef Knoflookpers", "Proef Hapje kip 8m+", "Proef Handzeep melk"],
+    }.items():
+        for name in names:
+            yield f"ah icon: {name}", look.icon_of(name), icon
+    yield "ah icon: not food by its size", look.icon_of("Proef Citroen", "20 wasbeurten"), "general"
+    drawn = set(re.findall(r"^  (\w+): '<", re.search(r"const AH_ICONS = \{\n(.*?)\n\};", (ROOT / "frontend" / "app.js").read_text(), re.S)[1], re.M))
+    yield "ah icon: the app draws every one", drawn, set(look.ICONS)
+
+
 def ah_store_cases():
     """The product list (ah.py) against a local web server: download, ETag, and keeping the old copy."""
     import tempfile  # noqa: PLC0415
@@ -1078,7 +1123,7 @@ def main():
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     prep_cases()
     for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *method_cases(), *sound_cases(), *moment_cases(), *collection_cases(),
-                            *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases(), *export_cases(), *ah_cases(), *ah_store_cases()]:
+                            *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases(), *export_cases(), *ah_cases(), *ah_look_cases(), *ah_store_cases()]:
         total += 1
         if got != want:
             failed += 1

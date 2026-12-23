@@ -20,7 +20,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
-from . import ah_match, ah_products, ai
+from . import ah_look, ah_match, ah_products, ai
 from .const import CONF_AI_TASK_ENTITY
 
 if TYPE_CHECKING:
@@ -30,6 +30,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PRODUCTS_URL = "https://raw.githubusercontent.com/supermarkt/checkjebon/main/data/supermarkets.json"
 PRODUCTS_KEY = "recipes.ah_products"  # its own Store: a megabyte that can always be downloaded again
+PICTURES_KEY = "recipes.ah_pictures"  # yours: never touched by a product refresh
 MAX_AGE = timedelta(days=7)
 MAX_BYTES = 40 * 1024 * 1024
 TIMEOUT = 90
@@ -125,6 +126,34 @@ class AhProducts:
         await self._store.async_save(self._data)
 
 
+class AhPictures:
+    """The product pictures you imported: {"123": link}. Only links are kept, nothing is fetched."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self._store: Store[dict[str, Any]] = Store(hass, 1, PICTURES_KEY)
+        self._links: dict[str, str] | None = None
+        self._lock = asyncio.Lock()
+
+    async def _load(self) -> dict[str, str]:
+        if self._links is None:
+            self._links = (await self._store.async_load() or {}).get("pictures", {})
+        return self._links
+
+    async def async_links(self) -> dict[str, str]:
+        """All saved links by product ID."""
+        async with self._lock:
+            return await self._load()
+
+    async def async_set(self, pictures: Any) -> dict[str, int]:
+        """Add links and remove the ones that are None. ValueError, and nothing saved, when one is wrong."""
+        changes = ah_look.clean_pictures(pictures)
+        async with self._lock:
+            links, result = ah_look.merge(await self._load(), changes)
+            await self._store.async_save({"pictures": links})
+            self._links = links
+        return result
+
+
 class AhShopping:
     """Finds the products for a recipe's ingredients."""
 
@@ -132,6 +161,7 @@ class AhShopping:
         self.hass = hass
         self.store = store
         self.products = AhProducts(hass)
+        self.pictures = AhPictures(hass)
         self._options = options
         self._jobs: dict[Any, dict[str, Any]] = {}
 
@@ -202,10 +232,11 @@ class AhShopping:
         rest = [line for key, line in first.items() if key not in found]
         words.update({line["key"]: matches[line["key"]]["words"] for line in rest if line["key"] in matches})
         found.update(await self.hass.async_add_executor_job(self._shortlists, index, rest, words))
+        links = await self.pictures.async_links()
         return {
-            **self._answer(chosen, by_line, index),
+            **self._answer(chosen, by_line, index, links),
             "ai": "failed" if failed else "ok",
-            "shortlists": {str(x["i"]): [index.get(p) for p in found[x["key"]]] for x in chosen},
+            "shortlists": {str(x["i"]): [self._row(index, p, links) for p in found[x["key"]]] for x in chosen},
         }
 
     @staticmethod
@@ -234,9 +265,12 @@ class AhShopping:
             _LOGGER.warning("The AI could not help with the AH products: %s", err or type(err).__name__)
             return None
 
-    def _answer(self, chosen: list[dict[str, Any]], picks: dict[int, dict[str, Any]], index: ah_products.Index) -> dict[str, Any]:
+    def _answer(self, chosen: list[dict[str, Any]], picks: dict[int, dict[str, Any]], index: ah_products.Index, links: dict[str, str]) -> dict[str, Any]:
+        plan = ah_match.plan(chosen, picks, index)
+        for product in plan["products"]:
+            *_, product["icon"], product["picture"] = self._row(index, product["id"], links)
         return {
-            **ah_match.plan(chosen, picks, index),
+            **plan,
             "lines": [{"i": x["i"], "name": x["name"], "key": x["key"], "per_portion": x["per_portion"], **picks[x["i"]]} for x in chosen],
             "fetched": self.products.fetched,
         }
@@ -270,13 +304,20 @@ class AhShopping:
             if line["key"] in keys:
                 why = ah_match.NOT_AT_AH if pid is None else None
                 picks[line["i"]] = {"product": pid, "sure": True, "by": ah_match.YOU, "why": why}
-        return self._answer(chosen, picks, index)
+        return self._answer(chosen, picks, index, await self.pictures.async_links())
 
     async def async_search(self, text: str) -> list[list[Any]]:
-        """Products for a typed search: [[id, name, size, price], ...]."""
+        """Products for a typed search: [[id, name, size, price, icon, picture], ...]."""
         index = await self.products.async_index()
         found = await self.hass.async_add_executor_job(index.search, [text[:80]], 30)
-        return [index.get(pid) for pid in found]
+        links = await self.pictures.async_links()
+        return [self._row(index, pid, links) for pid in found]
+
+    @staticmethod
+    def _row(index: ah_products.Index, pid: int, links: dict[str, str]) -> list[Any]:
+        """A product for the app: [id, name, size, price, icon, picture or None]."""
+        _, name, size, price = index.get(pid)
+        return [pid, name, size, price, ah_look.icon_of(name, size), links.get(str(pid))]
 
     @callback
     def _forget_results(self) -> None:
