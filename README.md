@@ -1,49 +1,62 @@
 # Recipes for Home Assistant
 
-Save recipes from your iPhone in one tap — from TikTok, Instagram, recipe websites, photos or PDFs — and cook from a fast, full-screen web app in an Apple Music–style dark design.
+Save recipes from your iPhone in one tap, from TikTok, Instagram, YouTube, recipe websites, photos, PDFs or plain text, and cook from a fast full-screen web app in an Apple Music–style dark design.
 
-Home Assistant does the heavy lifting in the background:
+Home Assistant does the work in the background:
 
-- **Videos**: TikTok / Instagram / YouTube videos are downloaded with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and stored locally, made iPhone-friendly (H.264/HEVC `hvc1`, fast start).
-- **Recipe extraction**: your existing **AI Task** entity (e.g. OpenAI) turns the caption, web page (schema.org JSON-LD), photo or PDF into a clean recipe: metric units (original in brackets), ingredient groups, steps with timers, tags. No invented ingredients.
+- **Videos**: TikTok, Instagram and YouTube videos are downloaded with [yt-dlp](https://github.com/yt-dlp/yt-dlp), stored locally and made iPhone-friendly (H.264/HEVC `hvc1`, fast start).
+- **Reading the recipe**: your **AI Task** entity (for example OpenAI) turns the caption, web page, photo or PDF into a clean recipe: ingredient groups, metric units with the original amount kept, one step per cooking stage with timers, tips, tags and a "Get ready first" list. It never invents ingredients.
+- **Checked without AI**: the parser reads every ingredient line of the source again and puts clear slips right (1 tsp shown as 5 tsp, ½ tsp as 5 g). A reading from a recipe website is held against the page's own recipe data (schema.org JSON-LD and the page text), read once more when it differs, and the page's own times and servings win. Whatever still looks wrong is flagged as **Check this**.
 - **Spoken recipes**: when a caption is short, the video's audio is transcribed with your **speech-to-text** entity and used as extra input.
-- **Instagram without login** works for most posts. Fallbacks: your own cookies (optional) → page metadata (caption + cover photo).
+- **Its own language**: a Dutch recipe stays Dutch (or translate everything to English or Dutch in the options).
+- **Instagram without login** works for most posts. Fallbacks: your own cookies (optional), then the page's caption and cover photo.
 
 ## The app (`/recipes/`)
 
-- Library with artwork grid, tag chips, favourites and search in a floating "liquid glass" tab bar.
-- Recipe page: title, time and photo/video on top; video shows a thumbnail first, plays inline on tap, pauses when you scroll away.
-- Ingredients you can tick off, servings stepper (scales amounts), steps you can tick off.
-- Timer buttons start a timer in the iOS **Clock** app through the *Recipe Timer* shortcut.
-- **Add to shopping list**: sends the ingredients you still need to a Home Assistant to-do list (e.g. `todo.shopping_list`).
-- **Share as PDF** (••• on a recipe): the recipe with its picture in the app's style, with a link to the original video or page.
-- Keeps the screen on while cooking; works offline for recipes you opened before.
-- Signs in with your normal Home Assistant account (HA's own OAuth), works at home and via Nabu Casa.
+- **Library**: artwork grid with filter chips (course, protein, cuisine, extra), search on titles, tags and ingredients ("tofu, spinach, rice" finds what you can make with them), favourites and ratings.
+- **Playlists**: Shuffle (swipe through random meals, and clean out what you'll never cook), This week (kept for 7 days), Not tried yet, Been a while, and your own collections.
+- **Recipe page**: video or photo on top (tap to play, hold the sides for 2x forward or back, pull down for full screen), ingredients and steps you can tick off, servings stepper, metric or original units, amounts shown in the steps, timers, tips, "Cooked it" log.
+- **Landscape** (kitchen screen, laptop, phone on its side): the recipe on the left, the video or the ingredients fixed on the right.
+- **Editing**: one typed line per ingredient, drag to reorder, copy sections and steps between recipes; your version and the original are both kept.
+- **Shopping list**: sends the ingredients you still need to a Home Assistant to-do list; pantry staples are listed but not selected.
+- **Share as PDF**: the recipe with its picture in the app's style and a link to the original.
+- Timer buttons start a timer in the iOS Clock app through the *Recipe Timer* shortcut. Keeps the screen on while cooking; works offline for recipes you opened before.
+- Signs in with your normal Home Assistant account (HA's own OAuth), at home and through Nabu Casa.
 
 Open `https://<your-home-assistant>/recipes/` in Safari → Share → **Add to Home Screen**.
 
 ## Install
 
 1. HACS → ⋮ → Custom repositories → `B4rtLB/ha-recipes`, category *Integration* → download → restart Home Assistant.
-2. Settings → Devices & services → Add integration → **Recipes**. Pick your AI Task entity and speech-to-text entity.
+2. Settings → Devices & services → Add integration → **Recipes**. Pick your AI Task entity and, optionally, a speech-to-text entity, a to-do list and a notify service.
 3. Install the two shortcuts on your iPhone (see `shortcuts/`):
-   - **Save Recipe** – in the share sheet of TikTok, Instagram, Safari and Photos. Sends the link/photo/PDF to the Recipes webhook.
-   - **Recipe Timer** – started by the app's timer buttons; starts a Clock timer.
+   - **Save Recipe**: in the share sheet of TikTok, Instagram, Safari and Photos. Sends the link, page, photo or PDF to the Recipes webhook.
+   - **Recipe Timer**: started by the app's timer buttons; starts a Clock timer.
 
 ## API
 
-All endpoints need a Home Assistant token, except the webhook and the app shell.
+All endpoints need a Home Assistant token, except the webhook and the app shell. Media links in responses are signed.
 
 | Method | Path | |
 |---|---|---|
-| GET/POST | `/api/recipes` | list / add (`{"url": …}`, `{"text": …}`, multipart file) |
-| GET/PATCH/DELETE | `/api/recipes/{id}` | one recipe |
-| POST | `/api/recipes/{id}/retry` | process again |
+| GET / POST | `/api/recipes` | list / add (`{"url": …}`, `{"text": …}`, multipart file) |
+| GET / PATCH / DELETE | `/api/recipes/{id}` | one recipe; PATCH also sets rating, favourite, This week, cooked, collections and "It's fine" |
+| POST | `/api/recipes/{id}/retry` | read the recipe again |
+| POST | `/api/recipes/{id}/restore` | back to the original or your own version |
+| POST / DELETE | `/api/recipes/{id}/photos`, `/api/recipes/{id}/photos/{file}` | add / remove your own photos |
+| GET | `/api/recipes/{id}/pdf` | the recipe as a PDF (`?servings=N`, `?units=original`) |
 | POST | `/api/recipes/{id}/shopping` | add `{"items": [...]}` to the to-do list |
-| GET | `/api/recipes/{id}/pdf` | the recipe as a PDF to share (`?servings=N` scales the amounts) |
-| GET/POST | `/api/recipes/settings` | status / Instagram cookies (admin) |
-| POST | `/api/webhook/{webhook_id}` | share-sheet endpoint (JSON, form, or raw image/PDF body) |
+| POST | `/api/recipes/parse` | read typed ingredient lines (the editor's preview) |
+| GET / POST | `/api/recipes/staples` | pantry staples |
+| GET / POST, PATCH / DELETE | `/api/recipes/collections`, `/api/recipes/collections/{cid}` | your own collections |
+| GET / POST | `/api/recipes/settings` | options and Instagram cookies (admin) |
+| GET, POST | `/api/recipes/{id}/debug`, `…/debug/rerun`, `…/debug/apply` | developer view (admin) |
+| POST | `/api/webhook/{webhook_id}` | share-sheet endpoint (JSON, form, or a raw image or PDF body) |
 
-Services: `recipes.add` with `url`.
+Services: `recipes.add` (`url`), `recipes.status`, `recipes.retry`, `recipes.delete`, `recipes.set_tags`, `recipes.amount_log` (where the parser and the AI read an amount differently).
 
-Media lives in `/media/recipes/<id>/` (outside the config folder, so it does not bloat config backups).
+Recipes are stored in Home Assistant's own storage; media lives in `/media/recipes/<title>-<id>/`, outside the config folder, so it doesn't bloat config backups.
+
+## Development
+
+A local test Home Assistant with a fake AI, end-to-end and UI tests, and golden parser tests: see `dev/` and `CLAUDE.md`.

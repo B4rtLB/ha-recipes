@@ -8,12 +8,12 @@ This repo is **public** (HACS installs from GitHub). Never commit URLs, webhook 
 
 | Path | What |
 |---|---|
-| `custom_components/recipes/__init__.py` | Setup, services (`recipes.add/status/retry/delete/set_tags`), webhook registration, asset version |
+| `custom_components/recipes/__init__.py` | Setup, services (`recipes.add/status/retry/delete/set_tags/amount_log`), webhook registration, asset version |
 | `custom_components/recipes/pipeline.py` | `RecipeProcessor`: sequential queue. `_collect` gathers the material (social video / web page / upload / text), `_extract` is the AI call, `_read_recipe` runs it and the source check, then save. Writes `debug.json` (through `debuglog`); `rerun_ai` / `apply_experiment` for the developer view. `read_payload` picks the URL and reads a shared page (blocking, so `async_new_recipe_from_payload` runs it in an executor, then dedupes and creates on the loop). The worker waits for the AI Task entity (it loads late after a restart) |
 | `custom_components/recipes/debuglog.py` | `debug.json` kept small, pure Python: `material` (the AI's material from its pieces; the pipeline builds it with this), `pack` / `unpack` (each text once), `cut` / `pick` for the `/debug` endpoint (tested in `test_parser.py`) |
 | `custom_components/recipes/sources.py` | Platform detection, link picking (`best_url`, skips script/CDN links), web fetch + JSON-LD (`slim_jsonld`, `jsonld_to_data` for the source check), what a recipe keeps of a shared page (`page_fields`, `stored_page`, `slim_stored_page`), social og-meta fallback |
 | `custom_components/recipes/video.py` | yt-dlp download, ffmpeg (iOS-friendly mp4, `hvc1` tag, faststart), poster, audio for speech-to-text |
-| `custom_components/recipes/ai.py` | The extraction prompts (`PROMPT` classic, which also asks for step tips, A/B alternatives and component groups; when the recipe model gains a field, add it to the prompt **and** `normalize`), AI Task call (with attachments), JSON parsing, `normalize` (tags, timers, "Quick" ≤ 30 min, Protein tag fallback from title/ingredients) |
+| `custom_components/recipes/ai.py` | The extraction prompts (`PROMPT` classic, which also asks for step tips, A/B alternatives and component groups; when the recipe model gains a field, add it to the prompt **and** `normalize`), AI Task call (with attachments), JSON parsing, `normalize` (tags, timers, "Quick" ≤ 30 min, Protein tag fallback from title/ingredients; hands each item's `source_line` to `amounts.check` and returns `amount_check` + `amount_log`, which `pipeline._fields` takes off to the log) |
 | `custom_components/recipes/parser.py` | Reading amounts without AI, pure Python (used by the editor, the source check and `amounts.py`): `parse_ingredient` (fractions, ranges, English + Dutch words, cups/oz/lb/fl oz/dl → g, kg, ml, l, density table for flour/sugar/rice, original kept), `convert_text` (°F → °C, inches → cm in steps), `find_timers` / `find_durations` |
 | `custom_components/recipes/views.py` | HTTP API (`/api/recipes...`), app shell, signed media with Range support, webhook payload parsing, settings (integration options + cookies, admin), developer endpoints (`/api/recipes/<id>/debug`, `/debug/rerun`, `/debug/apply`, admin) |
 | `custom_components/recipes/edit.py` | Editing by hand, pure Python: validates the PATCH body, reads typed ingredient lines (`parse_line`: parser plus typed capitals and the source's amount when the amount is unchanged), keeps versions (`mark_edit`, `before_reread`, `restore`, `carry_tips`) |
@@ -140,6 +140,7 @@ Golden fixtures live in `dev/golden/*.json` (inputs plus `expected`). After a de
 
 1. Commit and `git push` to `main` (GitHub `B4rtLB/ha-recipes`).
 2. HACS: refresh and download the repo (HACS id `1452012367`). With the Home Assistant MCP tools: `ha_manage_hacs` `update_information`, then `download`. Without them, Bart does it in HACS → Recipes → ⋮ → Redownload.
+   Auto mode may refuse the HACS `download` as a destructive action: then ask Bart, and retry only after his yes.
 3. Restart Home Assistant (`ha_restart`). It takes 1–6 minutes; the MCP server is down meanwhile and may return 502s for a bit.
 4. Check `/recipes/` serves a new `app.js?v=`, and `recipes.status` (optionally with `id`) shows the recipes are fine.
 5. Bart closes and reopens the app. The service worker serves the old shell once (stale-while-revalidate).
@@ -158,3 +159,6 @@ Bart has a Home Assistant backup and allows deploying tested changes. Re-process
 - Safari has no SVG-filter backdrops (no real refraction); glass is blur, saturation and highlights.
 - `yt-dlp` is pinned in `manifest.json`; bump it when TikTok or Instagram downloads break. Instagram often needs cookies (app → Settings).
 - Don't edit `.storage` files by hand; use the API or services.
+- The dev Home Assistant (`dev/run.sh`) crashes with exit code 139 (a segfault) every time it stops, after Home Assistant itself has shut down: a Python 3.14 / compiled-package bug on macOS, not the integration. Test runs that finished before it are valid. Calling `homeassistant.restart` on the dev instance stops it instead of restarting it: start `./dev/run.sh` again.
+- `dev/.venv` holds absolute paths: after moving or copying the project folder, run `./dev/setup.sh` again (or delete `dev/.venv` first).
+- Reading Bart's real `debug.json` files: the Home Assistant MCP connector's Terminal & SSH app (read-only commands, `jq` is there, `python3` is not). Signed media links don't serve JSON. Keep anything copied from them in a git-ignored folder; never commit it.
