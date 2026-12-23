@@ -138,9 +138,13 @@ class RecipeProcessor:
         self.store.async_update(recipe_id, changes)
 
     async def process(self, recipe_id: str) -> None:
-        """Process a single recipe end to end and keep a debug record of it."""
+        """Process a single recipe end to end and keep a debug record of it.
+
+        Holds this recipe's media lock throughout (other recipes' photos don't wait). On
+        release the folder gets its title's name, or is removed if the recipe was deleted.
+        """
         dbg = DebugLog()
-        async with self.store.media_lock:
+        async with self.store.media_lock(recipe_id):
             try:
                 await self._process(recipe_id, dbg)
             except asyncio.CancelledError:
@@ -199,9 +203,7 @@ class RecipeProcessor:
             error=None,
             pipeline_notes=notes,
         )
-        # The title is known now: give the media folder its readable name.
-        await self.store.async_rename_media(recipe_id, locked=True)
-        await self._notify(recipe_id)
+        await self._notify(recipe_id)  # the folder gets its readable name when the lock is released
 
     async def _collect(
         self, recipe_id: str, folder: Path, dbg: DebugLog

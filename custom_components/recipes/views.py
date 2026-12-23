@@ -522,11 +522,13 @@ class RecipePhotosView(HomeAssistantView):
         if upload is None or _sniff(upload[1][:16]) in (None, ".pdf"):
             return self.json_message("Send an image", HTTPStatus.BAD_REQUEST)
         name = f"photo-{uuid.uuid4().hex[:8]}.jpg"
-        async with store.media_lock:
+        async with store.media_lock(recipe_id):
             if recipe_id not in store.recipes:
                 return self.json_message("Not found", HTTPStatus.NOT_FOUND)
             folder = store.media_dir(recipe_id)
             ok = await hass.async_add_executor_job(video.save_image, upload[1], folder / name)
+            if recipe_id not in store.recipes:  # deleted meanwhile; its folder goes on release
+                return self.json_message("Not found", HTTPStatus.NOT_FOUND)
             if not ok:
                 return self.json_message("That image format is not supported", HTTPStatus.BAD_REQUEST)
             media = dict(store.recipes[recipe_id].get("media") or {})
@@ -550,7 +552,9 @@ class RecipePhotoView(HomeAssistantView):
         store = _data(hass).store
         if recipe_id not in store.recipes or not PHOTO_NAME.match(filename):
             return self.json_message("Not found", HTTPStatus.NOT_FOUND)
-        async with store.media_lock:
+        async with store.media_lock(recipe_id):
+            if recipe_id not in store.recipes:
+                return self.json_message("Not found", HTTPStatus.NOT_FOUND)
             media = dict(store.recipes[recipe_id].get("media") or {})
             if filename in (media.get("photos") or []):
                 media["photos"] = [n for n in media["photos"] if n != filename]
