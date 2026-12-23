@@ -530,6 +530,60 @@ def payload_cases():
     yield "share: a plain link", read(url="https://example.org/soup"), {"status": "queued", "shared": "https://example.org/soup", "source": {"url": "https://example.org/soup", "platform": "web"}}
 
 
+def reread_cases():
+    """The AI's amounts read again from its source lines (amounts.py). Lines made up for the test."""
+    from custom_components.recipes import ai, amounts, check  # noqa: PLC0415
+
+    def one(line, qty, unit, qty_max=None, name="x"):
+        item = {"name": name, "qty": qty, "qty_max": qty_max, "unit": unit, "note": None, "original": None,
+                "source_line": line}
+        found = amounts.check([{"name": None, "items": [item]}])
+        kind = found[0]["kind"] if found else None
+        return kind, item.get("qty"), item.get("qty_max"), item.get("unit"), "source_line" in item
+
+    yield "a teaspoon read as 5 tsp", one("1 tl suiker", 5, "tsp"), ("fixed", 1, None, "tsp", False)
+    yield "an eighth read as a quarter", one("1/8 tl Sichuan peper", 0.25, "tsp"), ("fixed", 0.125, None, "tsp", False)
+    yield "half a teaspoon as 5 g is too heavy", one("1/2 tl gember, geraspt", 5, "g"), ("fixed", 0.5, None, "tsp", False)
+    yield "spoons back from grams, quietly", one("2 tsp garlic powder", 10, "g"), ("spoons", 2, None, "tsp", False)
+    yield "spoons back from ml, quietly", one("4 tbsp olive oil", 60, "ml"), ("spoons", 4, None, "tbsp", False)
+    yield "the unit the line names", one("2 stengels bosui", 2, "bunch"), ("fixed", 2, None, "stalk", False)
+    yield "clove in the name is fine", one("3 garlic cloves", 3, "clove"), (None, 3, None, "clove", False)
+    yield "an emoji in front", one("🧄 3 teentjes knoflook", 3, "clove"), (None, 3, None, "clove", False)
+    yield "a dropped amount comes back", one("een snuf MSG", 0, None), ("fixed", 1, None, "pinch", False)
+    yield "a handful in words", one("Handje basilicum", 1, "handful"), (None, 1, None, "handful", False)
+    yield "no amount, none given", one("Handje basilicum", None, None), (None, None, None, None, False)
+    yield "an amount the line doesn't have", one("Maldon sea salt", 2, "tsp"), ("not_in_line", 2, None, "tsp", False)
+    yield "two cans of 400 g", one("2 x 400 g tomatenblokjes", 800, "g"), ("unit", 800, None, "g", False)
+    yield "US mixed number", one("1-1/2 cups milk", 360, "ml"), (None, 360, None, "ml", False)
+    yield "cups of flour in grams", one("1 cup flour", 120, "g"), (None, 120, None, "g", False)
+    yield "ounces in grams", one("7 oz chicken thigh", 198, "g"), (None, 198, None, "g", False)
+    yield "a stick of butter", one("1 stick butter", 113, "g"), ("unit", 113, None, "g", False)
+    yield "two amounts in one line", one("1 tbsp plus 1 tsp sugar", 4, "tsp"), ("complex", 4, None, "tsp", False)
+    yield "a Dutch range", one("1 à 2 rode pepers", 1, None, qty_max=2), (None, 1, 2, None, False)
+    yield "a range with spoons", one("6-7 tbsp olive oil", 90, "ml"), ("spoons", 6, 7, "tbsp", False)
+
+    item = {"name": "rice", "qty": 200, "qty_max": None, "unit": "g", "note": None, "original": None}
+    yield "no line: nothing to check", (amounts.check([{"items": [item]}]), item["qty"]), ([], 200)
+
+    got = ai.normalize({"title": "T", "ingredient_groups": [{"name": None, "items": [
+        {"qty": 5, "unit": "tsp", "name": "sugar", "source_line": "1 tl suiker"},
+        {"qty": 30, "unit": "ml", "name": "soy sauce", "source_line": "2 el sojasaus"},
+        {"qty": 2, "unit": "tsp", "name": "salt", "source_line": "Zeezout"},
+    ]}]})
+    items = got["ingredient_groups"][0]["items"]
+    yield "normalize: items fixed, line gone", [(i["qty"], i["unit"], "source_line" in i) for i in items], \
+        [(1, "tsp", False), (2, "tbsp", False), (2, "tsp", False)]
+    yield "normalize: what shows in Check this", got["amount_check"], \
+        ["sugar: 1 tsp (AI read 5 tsp)", "salt: 2 tsp is not in “Zeezout”"]
+    yield "normalize: the log", [e["kind"] for e in got["amount_log"]], ["fixed", "spoons", "not_in_line"]
+    recipe = {"status": "ready", "servings": 2, "steps": [{"text": "Mix."}],
+              "ingredient_groups": got["ingredient_groups"], "amount_check": got["amount_check"]}
+    yield "Check this", check.open_problems(recipe, []), \
+        ["Amounts read again from the source line: sugar: 1 tsp (AI read 5 tsp); salt: 2 tsp is not in “Zeezout”"]
+    check.dismiss(recipe, [])
+    yield "it's fine", check.open_problems(recipe, []), []
+
+
 def prep_cases():
     from custom_components.recipes import ai  # noqa: PLC0415
 
@@ -567,7 +621,7 @@ def main():
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     prep_cases()
     for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *collection_cases(),
-                            *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases()]:
+                            *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases()]:
         total += 1
         if got != want:
             failed += 1

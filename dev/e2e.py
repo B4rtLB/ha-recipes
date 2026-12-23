@@ -173,6 +173,10 @@ ok(d["page_text"].startswith("WEB PAGE TEXT (the same page") and "Story..." in d
 ok(d["ai"]["check"]["first"] == ["Time missing: 20 min in “Simmer 20 min.”"] and d["ai"]["retry"]["prompt"].endswith("nothing the source doesn't mention.")
    and d["ai"]["check"]["kept"] == "retry" and d["ai"]["output"] == d["ai"]["retry"]["output"] and d["ai"]["first_output"], f"checked against the source, read again {d['ai'].get('check')}")
 ok(nl["check"] == ["Differs from the source: Time missing: 20 min in “Simmer 20 min.”"] and "source_check" not in nl, f"flagged {nl.get('check')}")
+# the parser read every source line again and agreed with the fake AI; the log service answers
+ok(d["ai"]["amounts"] == [] and "amount_check" not in nl, f"amounts read again {d['ai'].get('amounts')}")
+s, log, _ = req("POST", "/api/services/recipes/amount_log?return_response", {"kind": ["fixed"]})
+ok(s == 200 and log["service_response"]["count"] == 0, f"amount log {s} {log}")
 ok(d["ai"]["entity"] == "ai_task.fake_ai" and d["ai"]["output"].startswith("```json") and "SOURCE MATERIAL" in d["ai"]["prompt"], "debug has prompt and raw output")
 ok(d["timings"].get("ai") is not None and d["timings"].get("web") is not None and d["status"] == "ready", f"timings {d['timings']}")
 # debug.json holds each text once, without indentation; the developer view gets long texts cut

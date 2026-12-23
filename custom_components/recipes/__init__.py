@@ -158,6 +158,30 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         supports_response=SupportsResponse.ONLY,
     )
 
+    async def amount_log(call: ServiceCall) -> ServiceResponse:
+        """Where the parser and the AI read an amount differently, to turn into parser rules."""
+        data: RecipesData | None = hass.data.get(DOMAIN)
+        if data is None:
+            raise vol.Invalid("Recipes is not set up")
+        log = list(data.store.amount_log)
+        kinds = call.data.get("kind")
+        if kinds:
+            log = [e for e in log if e.get("kind") in kinds]
+        if call.data.get("clear"):
+            data.store.async_clear_amount_log()
+        return {"count": len(log), "entries": log}
+
+    hass.services.async_register(
+        DOMAIN,
+        "amount_log",
+        amount_log,
+        schema=vol.Schema({
+            vol.Optional("kind"): vol.All(cv.ensure_list, [vol.In(["fixed", "not_in_line", "spoons", "unit", "unread", "complex"])]),
+            vol.Optional("clear", default=False): cv.boolean,
+        }),
+        supports_response=SupportsResponse.ONLY,
+    )
+
     hass.services.async_register(
         DOMAIN,
         "add",

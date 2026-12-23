@@ -12,7 +12,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from . import edit, parser
+from . import amounts, edit, parser
 from .const import LANGUAGE_SOURCE, LANGUAGES, TAG_GROUPS
 
 _LOGGER = logging.getLogger(__name__)
@@ -38,8 +38,14 @@ Keep tsp and tbsp as they are (Dutch "tl" = tsp, \
 - "original": only for an ingredient you converted: its amount and unit exactly as the source \
 wrote them ("7 oz", "1 1/2 cups"), nothing else. Otherwise null. The app can switch between \
 metric and these original amounts.
+- "source_line": the ingredient's own line exactly as the source writes it, with its amount, \
+unit and name, never converted, translated or completed ("1 1/2 cups flour", "2 stengels \
+bosui", "Handje basilicum"). Copy only that ingredient's part when one line names several. \
+null for an ingredient that only the steps mention. The app reads the amounts in these lines \
+again to check yours.
 - "qty" is a number (1/2 -> 0.5); "qty_max" only for ranges ("2-3 cloves" -> qty 2, qty_max \
-3); null when there is no amount. "unit" is short and lowercase (g, kg, ml, l, tsp, tbsp, \
+3); null when there is no amount. An amount in words is a number with that unit ("a handful \
+of mint" -> qty 1, unit "handful"; "een snuf zout" -> qty 1, unit "pinch"). "unit" is short and lowercase (g, kg, ml, l, tsp, tbsp, \
 clove, pinch, can, bunch, slice...) or null for countable items ("2 eggs" -> qty 2, unit null). \
 These unit words stay as they are in every language (Dutch "el" = tbsp, "tl" = tsp, "teen \
 knoflook" = clove). "clove" is only for garlic: whole spices such as kruidnagels are counted, unit null.
@@ -114,7 +120,7 @@ OUTPUT SHAPE
   "estimated": false,
   "ingredient_groups": [
     {{"name": null, "items": [
-      {{"qty": 200, "qty_max": null, "unit": "g", "name": "chicken thigh", "note": "boneless, diced", "original": "7 oz"}}
+      {{"qty": 200, "qty_max": null, "unit": "g", "name": "chicken thigh", "note": "boneless, diced", "original": "7 oz", "source_line": "7 oz boneless chicken thigh, diced"}}
     ]}}
   ],
   "steps": [
@@ -411,18 +417,21 @@ def normalize(data: dict[str, Any]) -> dict[str, Any]:
                 continue
             if not isinstance(item, dict) or not item.get("name"):
                 continue
-            items.append(
-                {
-                    "qty": _num(item.get("qty")),
-                    "qty_max": _num(item.get("qty_max")),
-                    "unit": (item.get("unit") or None),
-                    "name": str(item["name"]).strip(),
-                    "note": item.get("note") or None,
-                    "original": item.get("original") or None,
-                }
-            )
+            cleaned_item = {
+                "qty": _num(item.get("qty")) or None,  # 0 is not an amount
+                "qty_max": _num(item.get("qty_max")),
+                "unit": (item.get("unit") or None),
+                "name": str(item["name"]).strip(),
+                "note": item.get("note") or None,
+                "original": item.get("original") or None,
+            }
+            if isinstance(line := item.get("source_line"), str) and line.strip():
+                cleaned_item["source_line"] = line  # for amounts.check, which takes it off again
+            items.append(cleaned_item)
         if items:
             groups.append({"name": group.get("name") or None, "items": items})
+    # The parser reads every source line again: clear conversion slips are put right.
+    amount_log = amounts.check(groups)
 
     steps = []
     for step in data.get("steps") or []:
@@ -510,6 +519,8 @@ def normalize(data: dict[str, Any]) -> dict[str, Any]:
         "prep": jobs[:30],
         "tags": tags,
         "source_notes": data.get("source_notes") or None,
+        "amount_check": amounts.flags(amount_log),  # "Check this"
+        "amount_log": amount_log,  # not stored on the recipe: the pipeline takes it to the log
     }
 
 

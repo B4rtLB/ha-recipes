@@ -17,9 +17,9 @@ _VULGAR = {
     "⅘": 0.8, "⅙": 1 / 6, "⅚": 5 / 6, "⅛": 0.125, "⅜": 0.375, "⅝": 0.625, "⅞": 0.875,
 }
 _V = "".join(_VULGAR)
-# One number: 1½, ½, 1 1/2, 1/2, 1.5 or 1,5. Order matters (longest forms first).
-_NUM = rf"(?:\d+\s*[{_V}]|[{_V}]|\d+\s+\d+\s*/\s*\d+|\d+\s*/\s*\d+|\d+(?:[.,]\d+)?)"
-_RANGE_SEP = r"(?:\s*[-–—]\s*|\s+(?:to|tot|or|of)\s+)"
+# One number: 1½, ½, 1 1/2, 1-1/2 (US), 1/2, 1.5 or 1,5. Order matters (longest forms first).
+_NUM = rf"(?:\d+\s*[{_V}]|[{_V}]|\d+(?:\s+|-)\d+\s*/\s*\d+|\d+\s*/\s*\d+|\d+(?:[.,]\d+)?)"
+_RANGE_SEP = r"(?:\s*[-–—]\s*|\s+(?:to|tot|or|of|à)\s+)"
 _AMOUNT_RE = re.compile(rf"(?P<a>{_NUM})(?:{_RANGE_SEP}(?P<b>{_NUM}))?(?![\d/])", re.IGNORECASE)
 
 _WORD_NUMBERS = {
@@ -40,7 +40,7 @@ def _value(token: str) -> float:
         return round(_VULGAR[token], 3)
     if match := re.fullmatch(rf"(\d+)\s*([{_V}])", token):
         return round(int(match.group(1)) + _VULGAR[match.group(2)], 3)
-    if match := re.fullmatch(r"(\d+)\s+(\d+)\s*/\s*(\d+)", token):
+    if match := re.fullmatch(r"(\d+)(?:\s+|-)(\d+)\s*/\s*(\d+)", token):
         return round(int(match.group(1)) + int(match.group(2)) / max(int(match.group(3)), 1), 3)
     if match := re.fullmatch(r"(\d+)\s*/\s*(\d+)", token):
         return round(int(match.group(1)) / max(int(match.group(2)), 1), 3)
@@ -81,7 +81,7 @@ _UNIT_DEFS: dict[str, tuple[str, float, tuple[str, ...]]] = {
     "stick": ("count", 1, ("stick", "sticks")),
     "stalk": ("count", 1, ("stalk", "stalks", "stengel", "stengels", "steel")),
     "sprig": ("count", 1, ("sprig", "sprigs", "takje", "takjes", "tak")),
-    "handful": ("count", 1, ("handful", "handfuls", "handvol", "handjevol")),
+    "handful": ("count", 1, ("handful", "handfuls", "handvol", "handjevol", "handje", "handjes")),
     "piece": ("count", 1, ("piece", "pieces")),
     "dash": ("count", 1, ("dash", "dashes", "splash", "splashes", "drizzle", "scheut", "scheutje", "scheutjes")),
     "package": ("count", 1, ("package", "packages", "pack", "packs", "packet", "packets", "pak", "pakje", "pakken", "pakjes", "zakje", "zakjes")),

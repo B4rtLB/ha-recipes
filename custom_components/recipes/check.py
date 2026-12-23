@@ -5,6 +5,8 @@ worked out when the recipe is shown, so it covers old recipes too. "It's fine" s
 was flagged then (``recipe["check_ok"]``); only a new problem brings the flag back.
 ``recipe["source_check"]`` is what the reading of a JSON-LD page still had different from
 the page after a second try (faithful.py); it shows as "Differs from the source".
+``recipe["amount_check"]`` is where the parser read an ingredient line differently from the AI
+and its amount was used instead (amounts.py); it shows as "Amount read again".
 """
 
 from __future__ import annotations
@@ -74,11 +76,16 @@ def problems(recipe: dict[str, Any], staples: list[str]) -> list[tuple[str, str]
     if differs:
         out += [(f"source:{text.lower()}", "") for text in differs]
         out.append(("source", "Differs from the source: " + "; ".join(differs[:3]) + (f" and {len(differs) - 3} more" if len(differs) > 3 else "")))
+    reread = [str(text) for text in recipe.get("amount_check") or [] if text]
+    if reread:
+        out += [(f"reread:{text.lower()}", "") for text in reread]
+        label = "Amount read again" if len(reread) == 1 else "Amounts read again"
+        out.append(("reread", f"{label} from the source line: " + "; ".join(reread[:3]) + (f" and {len(reread) - 3} more" if len(reread) > 3 else "")))
     return out
 
 
 # One line that sums up several problems; "It's fine" remembers the problems themselves.
-_SUMMARY = ("amounts", "source")
+_SUMMARY = ("amounts", "source", "reread")
 
 
 def open_problems(recipe: dict[str, Any], staples: list[str]) -> list[str]:
