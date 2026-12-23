@@ -119,6 +119,7 @@ txt = open(CONFIG / ".storage" / "recipes_instagram_cookies.txt").read(); ok("\t
 s, r, _ = req("POST", "/api/recipes/settings", {"instagram_cookies": "garbage"}); ok(s == 400, f"bad cookies rejected {s}")
 # list
 s, l, _ = req("GET", "/api/recipes"); ok(s == 200 and len(l["recipes"]) >= 6, f"list {len(l['recipes'])}")
+ok(l.get("is_admin") is True, "the list says the dev user is an admin (no /settings call at start)")
 # PATCH + DELETE
 s, r, _ = req("PATCH", f"/api/recipes/{a['id']}", {"favorite": True, "status": "hacked"}); ok(r["favorite"] and r["status"] == "ready", "patch whitelist")
 s, r, _ = req("DELETE", f"/api/recipes/{c['id']}"); ok(not cdir.exists() and not list(MEDIA.glob("*" + c["id"])), "delete removes media")

@@ -64,6 +64,9 @@ This repo is **public** (HACS installs from GitHub). Never commit URLs, webhook 
 - Ticking a step works like ticking an ingredient; a ticked step folds to one struck-through line (no tip, timers or switch; tap to open). Ingredient and step ticks live only in memory (`state.ingsDone` / `state.stepsDone`) and are gone once the recipe is left.
 - Filters are never remembered: none on a fresh start, and they are cleared when the app comes back to the foreground (not during a shuffle session).
 - Closing a recipe shows the cached library at once and refreshes it afterwards; waiting for the server left the recipe on screen, scrolled to its top. `history.scrollRestoration` is `manual`, the library scroll is kept in `state.libraryY`.
+- Opening the app draws the last list at once from localStorage (`ListCopy`, key `recipes.list`, written by every `loadList`) and refreshes it in the background; the "Loading recipes…" splash shows only on a first start without a copy. `refreshLibrary` redraws only on a change (a recipe deleted meanwhile disappears then), or when the list is over 3 days old so the cards get fresh signed links (they last a week; pictures come from the service worker by path anyway). A failed refresh shows nothing: the old list stays. A card of a recipe deleted meanwhile goes back to the library ("This recipe was deleted"). Signing in again clears the copy. The list response carries `is_admin`, so there is no `/settings` call at start (Settings and the developer view call it when opened).
+- Service worker (`sw.js`): app shell stale-while-revalidate, posters and pictures cache-first by path, recipe JSON network-first (offline copy). A fresh list (at most every 10 minutes) removes the cached pictures and recipe JSON (recipe, PDF, debug) of ids that are no longer in it.
+- `GlassLight` only runs when `.glass` elements are added or removed (or on scroll, resize, a toast): text that changes by itself (the video's time, the timer dock's clocks) does not trigger it.
 
 ## Search, pantry staples, "Check this"
 
@@ -118,6 +121,7 @@ Every change:
 ```bash
 dev/.venv/bin/python dev/test_parser.py   # golden tests for parser, preprocess, JSON-LD shortcut (no HA needed)
 python3 dev/e2e.py        # backend end to end (deletes all recipes in the dev instance)
+node dev/start_check.js   # service worker pruning, the saved list copy, GlassLight's filter (no HA needed)
 node dev/ui_check.js      # emulated iPhone 15 Pro + a wide screen: buttons, sheets, settings, filters, video, developer view; screenshots in dev/shots/
 ```
 

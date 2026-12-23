@@ -70,9 +70,32 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/recipes") && !url.pathname.startsWith("/api/recipes/media/")) {
     event.respondWith(
       fetch(req).then((res) => {
-        if (res.ok) { const copy = res.clone(); caches.open(DATA).then((c) => c.put(url.pathname, copy)); }
+        if (res.ok) {
+          const copy = res.clone(); caches.open(DATA).then((c) => c.put(url.pathname, copy));
+          if (url.pathname === "/api/recipes" && pruneDue()) event.waitUntil(prune(res.clone()).catch(() => {}));
+        }
         return res;
       }).catch(() => caches.open(DATA).then((c) => c.match(url.pathname)).then((hit) => hit || Response.error()))
     );
   }
 });
+
+// A fresh list clears out what is kept for recipes that are no longer in it: their
+// pictures, and their saved recipe JSON (recipe, PDF, debug). At most every 10 minutes,
+// since the app asks for the list every 3 seconds while a recipe is being read.
+const RECIPE_ID = /^[0-9a-f]{12}$/; // store.py: secrets.token_hex(6)
+let prunedAt = 0;
+function pruneDue() { return Date.now() - prunedAt > 10 * 60_000; }
+async function prune(res) {
+  const data = await res.json();
+  if (!Array.isArray(data?.recipes)) return;
+  prunedAt = Date.now();
+  const ids = new Set(data.recipes.map((r) => r.id));
+  const gone = (path, re) => { const m = path.match(re); return !!m && RECIPE_ID.test(m[1]) && !ids.has(m[1]); };
+  const sweep = async (name, re) => {
+    const cache = await caches.open(name);
+    for (const key of await cache.keys()) if (gone(new URL(key.url).pathname, re)) await cache.delete(key);
+  };
+  await sweep(IMAGES, /^\/api\/recipes\/media\/([^/]+)\//);
+  await sweep(DATA, /^\/api\/recipes\/([^/]+)(?:\/|$)/);
+}

@@ -10,11 +10,16 @@ const out = path.join(__dirname, 'shots');
 fs.mkdirSync(out, { recursive: true });
 const fails = [];
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.push(m); };
+// The app draws its saved list first and refreshes it right after. Most checks change recipes
+// through the API and then load the page, so every load starts without the copy (the splash, then
+// the server's list), except in the fast-start check, which sets recipes.keepList.
+const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) localStorage.removeItem('recipes.list'); };
 
 (async () => {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ ...devices['iPhone 15 Pro'], colorScheme: 'dark', baseURL: BASE });
   await ctx.addInitScript((r) => localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })), refresh);
+  await ctx.addInitScript(freshList);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -624,12 +629,42 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await page.click('[data-m="reset"]');
   await page.waitForTimeout(900);
   ok(at > 100 && Math.abs((await page.evaluate(() => window.scrollY)) - at) < 3, `the recipe stays where it was ${at}`);
-  // a recipe that is gone has a way back
+  // a recipe that is gone (deleted meanwhile, tapped in the saved list) goes back to the library
   await page.evaluate(() => { location.hash = '#/r/nothere'; });
-  await page.waitForSelector('.splash');
-  await page.click('.splash >> text=Back to recipes');
   await page.waitForSelector('.pl-row');
   ok(true, 'a missing recipe leads back to the library');
+  ok((await page.evaluate(() => location.hash)) === '#/' && (await page.textContent('#toast')).includes('deleted'), 'and says it was deleted');
+  { // opening the app: the saved list shows at once (even with an expired token), the server's list
+    // replaces it right after, and there is no /settings call at start
+    await page.waitForTimeout(500);
+    const asked = [];
+    const onReq = (q) => { if (q.url().includes('/api/recipes/settings')) asked.push(q.url()); };
+    await page.addInitScript(() => {
+      if (!sessionStorage.getItem('recipes.keepList')) return;
+      window.__seen = new Set();
+      window.__splash = false;
+      new MutationObserver(() => {
+        for (const e of document.querySelectorAll('.card-title')) window.__seen.add(e.textContent);
+        if (document.querySelector('.splash')) window.__splash = true;
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.evaluate(() => {
+      sessionStorage.setItem('recipes.keepList', '1');
+      const c = JSON.parse(localStorage.getItem('recipes.list'));
+      c.data.recipes.unshift({ ...c.data.recipes.find((r) => r.status === 'ready'), id: 'feedfeedfeed', title: 'Deleted meanwhile' });
+      localStorage.setItem('recipes.list', JSON.stringify(c));
+    });
+    page.on('request', onReq);
+    await page.goto('/recipes/');
+    await page.waitForFunction(() => window.__seen?.has('Deleted meanwhile') && ![...document.querySelectorAll('.card-title')].some((e) => e.textContent === 'Deleted meanwhile'), null, { timeout: 10000 });
+    ok(!(await page.evaluate(() => window.__splash)), 'the saved list shows at once, without the splash');
+    ok(true, 'a recipe deleted meanwhile disappears after the refresh');
+    await page.waitForTimeout(800);
+    ok(!asked.length, `no /settings call at start ${asked}`);
+    ok(!(await page.$('.splash')) && (await page.$$('.grid .card')).length > 0, 'the refreshed library stays on screen');
+    page.off('request', onReq);
+    await page.evaluate(() => sessionStorage.removeItem('recipes.keepList'));
+  }
   // one timer pill per timer, kept while its clock runs
   await page.evaluate(() => localStorage.setItem('recipes.timerMode', '"app"'));
   // any recipe with a timer button
@@ -1012,6 +1047,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   // wide screen: developer sidebar next to the recipe
   const wide = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: 'dark', baseURL: BASE });
   await wide.addInitScript((r) => localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })), refresh);
+  await wide.addInitScript(freshList);
   const wp = await wide.newPage();
   wp.on('pageerror', (e) => errors.push(String(e)));
   await wp.goto('/recipes/');
@@ -1034,6 +1070,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   const box = (p, sel) => p.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) }; });
   const plain = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', baseURL: BASE });
   await plain.addInitScript((r) => { localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })); localStorage.setItem('recipes.dev', 'false'); }, refresh);
+  await plain.addInitScript(freshList);
   const lp = await plain.newPage();
   lp.on('pageerror', (e) => errors.push(String(e)));
   await lp.goto('/recipes/');

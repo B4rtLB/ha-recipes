@@ -270,6 +270,8 @@ class RecipesListView(HomeAssistantView):
             "recipes": [serialize(hass, r, full=False) for r in recipes],
             "collections": _data(hass).store.collections,
             "version": VERSION,
+            # the app learns this here, so it needs no /settings call at start
+            "is_admin": request["hass_user"].is_admin,
         })
 
     async def post(self, request: web.Request) -> web.Response:
