@@ -30,8 +30,18 @@ function run(input) {
   return formatQty(input.qty == null ? null : input.qty * factor, input.unit ?? null);
 }
 
+// The Albert Heijn link: only its text is checked, it is never opened.
+const link = source.match(/^\/\/ >>> ah link.*\n([\s\S]*?)^\/\/ <<< ah link$/m)[1];
+const ahListUrl = vm.runInNewContext(link + "\nahListUrl");
+const wanted = [{ id: 598995, packs: 1 }, { id: 7, packs: 0 }, { id: 944, packs: 2 }];
+const links = [
+  [ahListUrl(wanted, false), "https://www.ah.nl/mijnlijst/add-multiple?p=598995:1&p=944:2"],
+  [ahListUrl(wanted, true), "https://www.ah.nl/mijnlijst//add-multiple?p=598995:1&p=944:2"],
+];
+
 const doc = JSON.parse(fs.readFileSync(CASES, "utf8"));
 let failed = 0;
+for (const [got, want] of links) if (got !== want) { failed++; console.log(`FAIL ah link\n  want ${want}\n  got  ${got}`); }
 for (const c of doc.cases) {
   const got = run(c.input);
   if (JSON.stringify(got) !== JSON.stringify(c.expected)) {
@@ -39,5 +49,5 @@ for (const c of doc.cases) {
     console.log(`FAIL ${c.name}\n  want ${JSON.stringify(c.expected)}\n  got  ${JSON.stringify(got)}`);
   }
 }
-console.log(`checked ${doc.cases.length} amount cases against app.js, ${failed} failed`);
+console.log(`checked ${doc.cases.length} amount cases and the AH link against app.js, ${failed} failed`);
 process.exit(failed ? 1 : 0);

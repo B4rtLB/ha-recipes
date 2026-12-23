@@ -187,13 +187,14 @@ async def run_ai_task(
     entity_id: str,
     instructions: str,
     attachments: list[Path] | None = None,
+    name: str = "recipe extraction",
 ) -> str:
     """Run an AI task, optionally with local file attachments, return text."""
     from homeassistant.components import ai_task, conversation  # noqa: PLC0415
 
     if not attachments:
         result = await ai_task.async_generate_data(
-            hass, task_name="recipe extraction", entity_id=entity_id, instructions=instructions
+            hass, task_name=name, entity_id=entity_id, instructions=instructions
         )
         return result.data if isinstance(result.data, str) else json.dumps(result.data)
 
@@ -217,7 +218,7 @@ async def run_ai_task(
     with async_get_chat_session(hass) as session:
         result = await entity.internal_async_generate_data(
             session,
-            GenDataTask(name="recipe extraction", instructions=instructions, attachments=files),
+            GenDataTask(name=name, instructions=instructions, attachments=files),
             None,
         )
     return result.data if isinstance(result.data, str) else json.dumps(result.data)

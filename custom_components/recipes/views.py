@@ -38,7 +38,7 @@ from .const import (
     URL_APP,
     VERSION,
 )
-from . import check, cooked, debuglog, edit, pantry, pdf, video
+from . import ah_match, check, cooked, debuglog, edit, pantry, pdf, video
 from .pipeline import async_new_recipe_from_payload, save_upload
 from .store import utcnow_iso
 from .week import week_until
@@ -632,6 +632,67 @@ class RecipeShoppingView(HomeAssistantView):
         return self.json({"ok": True, "added": len(items), "entity_id": entity_id})
 
 
+class RecipeAhView(HomeAssistantView):
+    """The Albert Heijn products for a recipe's ingredients."""
+
+    url = URL_API + "/{recipe_id}/ah"
+    name = "api:recipes:ah"
+
+    async def post(self, request: web.Request, recipe_id: str) -> web.Response:
+        """Body: {"updated": the recipe's, "servings": 4, "lines": [{"i": 0, "name": "onion"}, ...]}.
+
+        Returns {"pending": true, "stage"} while it is busy: send the same body again.
+        """
+        ah = _data(request.app["hass"]).ah
+        return await _ah_answer(self, request, recipe_id, lambda recipe, body: ah.async_match(recipe, body.get("lines"), body.get("servings"), body.get("updated")))
+
+
+class RecipeAhPlanView(HomeAssistantView):
+    """Another product for an ingredient, or "Not at AH": saved for the household."""
+
+    url = URL_API + "/{recipe_id}/ah/plan"
+    name = "api:recipes:ah:plan"
+
+    async def post(self, request: web.Request, recipe_id: str) -> web.Response:
+        """Body: updated, servings, the last answer's lines, {"choice": {"lines": [0], "product": 123 or null}}."""
+        return await _ah_answer(self, request, recipe_id, _data(request.app["hass"]).ah.async_plan)
+
+
+class AhSearchView(HomeAssistantView):
+    """Search the AH products. A POST, because the service worker keeps GET answers by path."""
+
+    url = URL_API + "/ah/search"
+    name = "api:recipes:ah:search"
+
+    async def post(self, request: web.Request) -> web.Response:
+        """Body: {"q": "kokosmelk"}."""
+        body = await request.json()
+        text = body.get("q") if isinstance(body, dict) else None
+        if not isinstance(text, str):
+            return self.json_message("Send q", HTTPStatus.BAD_REQUEST)
+        try:
+            return self.json({"products": await _data(request.app["hass"]).ah.async_search(text)})
+        except HomeAssistantError as err:
+            return self.json_message(str(err), HTTPStatus.BAD_GATEWAY)
+
+
+async def _ah_answer(view: HomeAssistantView, request: web.Request, recipe_id: str, work: Any) -> web.Response:
+    recipe = _data(request.app["hass"]).store.recipes.get(recipe_id)
+    if recipe is None:
+        return view.json_message("Not found", HTTPStatus.NOT_FOUND)
+    body = await request.json()
+    if not isinstance(body, dict):
+        return view.json_message("Expected an object", HTTPStatus.BAD_REQUEST)
+    try:
+        return view.json(await work(recipe, body))
+    except ah_match.RecipeChanged as err:
+        return view.json_message(str(err), HTTPStatus.CONFLICT)
+    except ValueError as err:
+        return view.json_message(str(err), HTTPStatus.BAD_REQUEST)
+    except HomeAssistantError as err:
+        return view.json_message(str(err), HTTPStatus.BAD_GATEWAY)
+
+
 class RecipeMediaView(HomeAssistantView):
     """Stream media (supports Range requests for video)."""
 
@@ -918,7 +979,7 @@ def register_views(hass: HomeAssistant) -> None:
     for view in (
         AppIndexView, ServiceWorkerView, ManifestView, RecipesListView, SettingsView,
         RecipeParseView, StaplesView, CollectionsView, CollectionView, RecipeRestoreView,
-        RecipeView, RecipeRetryView, RecipePhotosView, RecipePhotoView, RecipeShoppingView, RecipeMediaView, RecipePdfView,
+        RecipeView, RecipeRetryView, RecipePhotosView, RecipePhotoView, RecipeShoppingView, AhSearchView, RecipeAhView, RecipeAhPlanView, RecipeMediaView, RecipePdfView,
         RecipeDebugView, RecipeDebugRerunView, RecipeDebugApplyView,
     ):
         hass.http.register_view(view())

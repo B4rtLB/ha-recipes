@@ -19,6 +19,7 @@ Home Assistant does the work in the background:
 - **Landscape** (kitchen screen, laptop, phone on its side): the recipe on the left, the video or the ingredients fixed on the right.
 - **Editing**: one typed line per ingredient, drag to reorder, copy sections and steps between recipes; your version and the original are both kept.
 - **Shopping list**: sends the ingredients you still need to a Home Assistant to-do list; pantry staples are listed but not selected.
+- **Albert Heijn** (Netherlands): matches the ingredients to Albert Heijn products with a number of packs, and opens a link that asks ah.nl to put them on your list. A link, because Albert Heijn has no public API: no login or token is needed, and prices are estimates. Product data: [Checkjebon](https://github.com/supermarkt/checkjebon) (MIT).
 - **Share as PDF**: the recipe with its picture in the app's style and a link to the original.
 - Timer buttons start a timer in the iOS Clock app through the *Recipe Timer* shortcut. Keeps the screen on while cooking; works offline for recipes you opened before.
 - Signs in with your normal Home Assistant account (HA's own OAuth), at home and through Nabu Casa.
@@ -46,6 +47,9 @@ All endpoints need a Home Assistant token, except the webhook and the app shell.
 | POST / DELETE | `/api/recipes/{id}/photos`, `/api/recipes/{id}/photos/{file}` | add / remove your own photos |
 | GET | `/api/recipes/{id}/pdf` | the recipe as a PDF (`?servings=N`, `?units=original`) |
 | POST | `/api/recipes/{id}/shopping` | add `{"items": [...]}` to the to-do list |
+| POST | `/api/recipes/{id}/ah` | Albert Heijn products for `{"updated", "servings", "lines": [{"i", "name"}]}`; repeat while `pending` |
+| POST | `/api/recipes/{id}/ah/plan` | the same after a `choice` `{"lines": [i], "product": id or null}`, which is saved |
+| POST | `/api/recipes/ah/search` | search the Albert Heijn products, `{"q": "..."}` |
 | POST | `/api/recipes/parse` | read typed ingredient lines (the editor's preview) |
 | GET / POST | `/api/recipes/staples` | pantry staples |
 | GET / POST, PATCH / DELETE | `/api/recipes/collections`, `/api/recipes/collections/{cid}` | your own collections |

@@ -597,6 +597,42 @@ html.locked { min-height: calc(100% + env(safe-area-inset-top)); }
 .field::placeholder { color: var(--label-2); }
 .sheet .actions { display: flex; gap: 10px; margin-top: 14px; }
 .sheet .actions .btn { flex: 1; }
+.sheet .actions.stack { flex-direction: column; }
+.sheet .actions.stack .btn { flex: none; }
+
+/* the shopping sheet and its Albert Heijn screens */
+.sheet .shop-count { margin: 14px 0 0; }
+.ah-head { position: relative; }
+.ah-head .icon-btn { position: absolute; left: -8px; top: -5px; }
+.ah-wait { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 60px 0; color: var(--label-2); }
+.ah-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.ah-item { display: flex; align-items: center; gap: 12px; border-bottom: 0.5px solid var(--sep); }
+.ah-main { flex: 1; min-width: 0; padding: 12px 0; text-align: left; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.ah-main > * { display: block; }
+.ah-main > b { font-size: 17px; font-weight: 600; line-height: 1.3; }
+.ah-sub, .ah-for { color: var(--label-2); }
+.ah-for::before { content: "for "; color: var(--label-3); }
+.ah-check { color: var(--warn); font-size: 13px; margin-top: 3px; }
+.ah-item.off .ah-main { opacity: 0.45; }
+.ah-item .stepper { flex: none; background: rgba(118, 118, 128, 0.24); }
+.ah-item .stepper span { min-width: 26px; font-size: 16px; }
+.ah-item .stepper button:disabled { opacity: 0.35; }
+.ah-total { display: flex; justify-content: space-between; margin: 20px 0 2px; font-size: 17px; }
+.ah-total b { font-family: var(--font-round); font-variant-numeric: tabular-nums; }
+.ah-date { margin: 0; color: var(--label-2); font-size: 13px; }
+.btn.off { opacity: 0.5; pointer-events: none; }
+.sheet .ah-note { margin: 12px 0 0; font-size: 13px; }
+.sheet .ah-failed { color: var(--warn); margin: 6px 0 0; }
+.ah-which { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: -8px 0 16px; }
+.ah-which .chip { background: rgba(118, 118, 128, 0.24); }
+.ah-which .chip[aria-pressed="true"] { background: var(--label); }
+.menu.ah-results button { padding: 12px 6px; }
+.menu.ah-results button > span { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.menu.ah-results b { display: block; font-size: 17px; font-weight: 500; line-height: 1.3; }
+.menu.ah-results svg { color: var(--accent); }
+.sheet .ah-results .hint { margin: 20px 0; }
+.ah-none { border-top: 0.5px solid var(--sep); margin-top: 0; }
+.ah-none button { color: var(--accent); }
 .menu { display: flex; flex-direction: column; margin-top: 4px; }
 .menu button {
   display: flex; align-items: center; gap: 14px; padding: 15px 6px; font-size: 17px; text-align: left;
