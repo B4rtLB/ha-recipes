@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from . import ai, debuglog, edit, faithful, sources, video
+from . import ai, debuglog, edit, faithful, method, sources, video
 from .const import (
     CONF_AI_TASK_ENTITY,
     CONF_LANGUAGE,
@@ -37,7 +37,6 @@ from .store import RecipeStore, utcnow_iso
 _LOGGER = logging.getLogger(__name__)
 
 IMAGE_MAX = 15 * 1024 * 1024
-CAPTION_IS_ENOUGH = 350  # characters; shorter captions get a transcript as well
 DEBUG_FILE = "debug.json"
 
 
@@ -181,7 +180,7 @@ class RecipeProcessor:
             await self._notify(recipe_id, failed=True)
             return
 
-        fields = self._fields(data, dbg.data.get("jsonld"), dbg.data["ai"])
+        fields = self._fields(data, dbg.data.get("jsonld"), dbg.data["ai"], material)
         if not media.get("image") and media.get("poster"):
             media["image"] = media["poster"]
         # An edited recipe is kept as "your version" before the new read replaces it.
@@ -260,14 +259,10 @@ class RecipeProcessor:
                 source["url_canonical"] = social["canonical_url"]
             if social.get("author"):
                 source["author"] = social["author"]
-            caption_len = len(social.get("text") or "")
-            have_text = _looks_like_recipe(social.get("text", "")) or _looks_like_recipe(
-                recipe.get("input_text") or ""
-            )
             if (
                 media.get("video")
                 and self.options.get(CONF_TRANSCRIBE, True)
-                and (caption_len < CAPTION_IS_ENOUGH or not have_text)
+                and method.needs_listening(social.get("text"), recipe.get("input_text"))
             ):
                 self._set(recipe_id, progress="Listening to video")
                 with dbg.step("transcribe"):
@@ -341,12 +336,18 @@ class RecipeProcessor:
         """What the page's JSON-LD says, to check the AI's reading against."""
         return faithful.reference(sources.jsonld_to_data(jsonld)) if jsonld else None
 
-    def _fields(self, data: dict[str, Any], jsonld: dict[str, Any] | None, record: dict[str, Any]) -> dict[str, Any]:
+    def _fields(
+        self, data: dict[str, Any], jsonld: dict[str, Any] | None, record: dict[str, Any], material: list[str]
+    ) -> dict[str, Any]:
         """AI output -> recipe fields: cleaned up, the source's own times, what differs from the source."""
         fields = faithful.anchor(ai.normalize(data), self._reference(jsonld))
         fields["source_check"] = list(record.get("source_check") or [])
         # where the parser and the AI read an amount differently (amounts.py): debug.json and the log
         record["amounts"] = fields.pop("amount_log", [])
+        # a video post that never says how to cook it, but a recipe with steps (translated steps can't be compared)
+        social = any(block.startswith((debuglog.CAPTION, debuglog.TRANSCRIPT)) for block in material)
+        same = self.options.get(CONF_LANGUAGE, DEFAULT_LANGUAGE) == LANGUAGE_SOURCE
+        fields["steps_check"] = social and same and method.steps_made_up("\n".join(material), fields.get("steps") or [])
         return fields
 
     async def _check_source(
@@ -465,7 +466,7 @@ class RecipeProcessor:
         )
         record["seconds"] = round(time.monotonic() - started, 2)
         found = data.get("recipe_found") is not False
-        record["fields"] = self._fields(data, dbg.get("jsonld"), record) if found else None
+        record["fields"] = self._fields(data, dbg.get("jsonld"), record, dbg.get("material") or []) if found else None
         self.experiments[recipe_id] = record
         return record
 
@@ -643,18 +644,6 @@ def friendly_error(err: Exception) -> str:
     if isinstance(err, (aiohttp.ClientError, TimeoutError)):
         return "Couldn't reach the website. Try again later."
     return str(err) or type(err).__name__
-
-
-def _looks_like_recipe(text: str) -> bool:
-    """Does a caption already contain amounts? (then a transcript adds little)."""
-    import re  # noqa: PLC0415
-
-    amounts = re.findall(
-        r"\b\d+(?:[.,/]\d+)?\s*(?:g|kg|ml|l|tbsp|tsp|el|tl|cups?|oz|lbs?|gram|grams|cloves?|teen|tenen)\b",
-        text,
-        re.IGNORECASE,
-    )
-    return len(amounts) >= 3
 
 
 INPUT_TEXT_MAX = 20000  # characters of shared text kept (a recipe is far shorter; a page is read as a page)

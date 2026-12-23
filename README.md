@@ -7,7 +7,7 @@ Home Assistant does the work in the background:
 - **Videos**: TikTok, Instagram and YouTube videos are downloaded with [yt-dlp](https://github.com/yt-dlp/yt-dlp), stored locally and made iPhone-friendly (H.264/HEVC `hvc1`, fast start).
 - **Reading the recipe**: your **AI Task** entity (for example OpenAI) turns the caption, web page, photo or PDF into a clean recipe: ingredient groups, metric units with the original amount kept, one step per cooking stage with timers, tips, tags and a "Get ready first" list. It never invents ingredients.
 - **Checked without AI**: the parser reads every ingredient line of the source again and puts clear slips right (1 tsp shown as 5 tsp, ½ tsp as 5 g). A reading from a recipe website is held against the page's own recipe data (schema.org JSON-LD and the page text), read once more when it differs, and the page's own times and servings win. Whatever still looks wrong is flagged as **Check this**.
-- **Spoken recipes**: when a caption is short, the video's audio is transcribed with your **speech-to-text** entity and used as extra input.
+- **Spoken recipes**: when a caption is short or doesn't say how to cook it, the video's audio is transcribed with your **speech-to-text** entity and used as extra input.
 - **Its own language**: a Dutch recipe stays Dutch (or translate everything to English or Dutch in the options).
 - **Instagram without login** works for most posts. Fallbacks: your own cookies (optional), then the page's caption and cover photo.
 

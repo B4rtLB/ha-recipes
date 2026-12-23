@@ -7,6 +7,7 @@ was flagged then (``recipe["check_ok"]``); only a new problem brings the flag ba
 the page after a second try (faithful.py); it shows as "Differs from the source".
 ``recipe["amount_check"]`` is where the parser read an ingredient line differently from the AI
 and its amount was used instead (amounts.py); it shows as "Amount read again".
+``recipe["steps_check"]`` is set when a video post never said how to cook it (method.py).
 """
 
 from __future__ import annotations
@@ -70,6 +71,8 @@ def problems(recipe: dict[str, Any], staples: list[str]) -> list[tuple[str, str]
         out.append(("amounts", f"No amount for {shown}"))
     if not recipe.get("steps"):
         out.append(("steps", "No steps"))
+    elif recipe.get("steps_check"):
+        out.append(("steps_made_up", "The post doesn't say how to cook it: the AI wrote these steps itself"))
     if not recipe.get("servings") and not recipe.get("servings_text"):
         out.append(("servings", "No number of servings"))
     differs = [str(text) for text in recipe.get("source_check") or [] if text]

@@ -149,6 +149,9 @@ def edit_cases():
     yield "editing the steps ends 'differs from the source'", \
         [edit.mark_edit(recipe, {"steps": [{"text": "Fry.", "timers": []}]}, "t1").get("source_check"),
          "source_check" in edit.mark_edit(recipe, {"title": "B"}, "t1")], [[], False]
+    yield "editing the steps ends 'the AI wrote these steps', editing the title doesn't", \
+        [edit.mark_edit(recipe, {"steps": [{"text": "Fry.", "timers": []}]}, "t1").get("steps_check"),
+         "steps_check" in edit.mark_edit(recipe, {"title": "B"}, "t1")], [False, False]
     yield "your tips are no edit", "edited" in edit.mark_edit(recipe, {"my_notes": "x"}, "t1"), False
     changes = edit.mark_edit(recipe, {"steps": [{"text": "Fry the tofu until very crisp.", "timers": [], "tip": "Press it"}]}, "t1")
     yield "first edit keeps the original", [changes["edited"], changes["versions"]["original"]["steps"]], ["t1", recipe["steps"]]
@@ -417,6 +420,11 @@ def check_cases():
     differs["source_check"].append("Amount changed: 200 g tofu became 100 g")
     yield "a new difference brings it back", len(texts(differs)), 1
 
+    own = recipe(item("rice", 1, "cup"), steps_check=True)
+    yield "steps the AI made up", texts(own), ["The post doesn't say how to cook it: the AI wrote these steps itself"]
+    check.dismiss(own, [])
+    yield "it's fine for made-up steps", texts(own), []
+
     r = recipe(item("rice"), servings=None)
     check.dismiss(r, [])
     yield "it's fine: gone", texts(r), []
@@ -424,6 +432,35 @@ def check_cases():
     yield "stays gone when part is repaired", texts(r), []
     r["ingredient_groups"][0]["items"].append(item("tofu"))
     yield "a new problem brings it back", texts(r), ["No amount for tofu", "No number of servings"]
+
+
+def method_cases():
+    """Does a post say how to cook it, or only what goes in? (method.py)"""
+    method = pure_package("method")
+    only_list = ("Cheesy potatoes, full recipe in bio! For the onions: 3 lbs yellow onions 4 tbsp olive oil 2 tbsp water, plus "
+                 "more for deglazing 4 garlic cloves, minced 1/2 tsp thyme, finely chopped 12 oz diced bacon 2 tbsp brown sugar "
+                 "1 tbsp spice mix 1 cup stir-fry sauce. Serve with toast. #dip #recipe")
+    dutch_list = "Curry\n* 2 el gember, geraspt\n* 400 ml kokosmelk\n* 1 ui, gesneden\n* 100 g sla\nBereidingstijd: 30 min"
+    english = "200 g tofu, 1 tbsp oil. Fry the tofu until crisp, add the sauce and simmer for 5 minutes."
+    dutch = "Snijd de ui, bak hem 5 minuten en voeg de kokosmelk toe. 400 ml kokosmelk"
+    yield "an ingredient list is no method", [method.explains(only_list), method.explains(dutch_list)], [False, False]
+    yield "a method, English and Dutch", [method.explains(english), method.explains(dutch)], [True, True]
+    yield "the caption and your own note count together", method.explains("Fry the onion.", None, "Add water and simmer."), True
+    yield "nothing to read", method.explains(None, ""), False
+    padding = " So good, save this one for the weekend and tell me what you think of it below!" * 3
+    full = "200 g tofu, 1 tbsp oil, 2 tsp soy sauce. Fry the tofu, add the sauce and simmer. " + padding * 2
+    yield "listen: amounts but no method", method.needs_listening(only_list + padding), True
+    yield "listen: a method but no amounts", method.needs_listening("Fry the tofu, add sauce and simmer." + padding * 2), True
+    yield "listen: a short caption", method.needs_listening(full[:100]), True
+    yield "don't listen: amounts and a method", method.needs_listening(full), False
+    yield "don't listen: your own note has the method", method.needs_listening(only_list + padding, "Fry, add water, simmer."), False
+    steps = [{"text": "Slice and fry the onions."}, {"text": "Add the sauce and bake 30 min."}]
+    french = [{"text": "Émincer les oignons et les faire revenir."}, {"text": "Enfourner 30 minutes."}]
+    yield "steps without a source for them", method.steps_made_up(only_list, steps), True
+    yield "steps from the source", method.steps_made_up(english, steps), False
+    yield "two instructions in the source: no warning", method.steps_made_up("Just fry it and add sauce", steps), False
+    yield "a language it doesn't know: no warning", method.steps_made_up("3 oignons, 200 g de fromage", french), False
+    yield "no steps: that is 'No steps'", method.steps_made_up(only_list, []), False
 
 
 PAGE = """<!DOCTYPE html><html><head><title>Soup</title><meta property="og:image" content="/og.jpg">
@@ -618,7 +655,7 @@ def main():
         if update:
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     prep_cases()
-    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *collection_cases(),
+    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *method_cases(), *collection_cases(),
                             *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases()]:
         total += 1
         if got != want:

@@ -78,7 +78,7 @@ def serialize(hass: HomeAssistant, recipe: dict[str, Any], *, full: bool) -> dic
     image = media.get("image") or media.get("poster")
     out: dict[str, Any]
     if full:
-        out = {k: v for k, v in recipe.items() if k not in ("input_text", "upload", "page_text", "page_body", "page_image", "page_jsonld", "source_check", "amount_check", "versions", "week_added", "check_ok", "cooked", "last_cooked")}
+        out = {k: v for k, v in recipe.items() if k not in ("input_text", "upload", "page_text", "page_body", "page_image", "page_jsonld", "source_check", "amount_check", "steps_check", "versions", "week_added", "check_ok", "cooked", "last_cooked")}
         out["restore"] = edit.restorable(recipe)
         out["staple_names"] = pantry.staple_names(recipe, _data(hass).store.staples)
         out["all_collections"] = _data(hass).store.collections  # their names, on a page opened directly
