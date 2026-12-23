@@ -137,9 +137,20 @@ Restart `dev/run.sh` after Python changes. Frontend changes only need a reload, 
 
 Golden fixtures live in `dev/golden/*.json` (inputs plus `expected`). After a deliberate parser change run `test_parser.py --update` and read the diff. `amounts.json` is the one shared with the app: after `--update` there, `node dev/test_amounts.js` must pass too. `dev/make_golden.py <debug.json or media folder>` turns a real debug.json into a sanitized fixture; the repo is public, so read it for names before committing.
 
+## Several sessions at once
+
+There is one real Home Assistant and one `main`, so sessions build side by side but deploy one at a time.
+
+- **One main session** plans, reviews, merges to `main` and deploys, after Bart's yes. You are the main session only if Bart says so or asks you to deploy; otherwise you work on a task.
+- **A task session** works on its own branch (`claude/<topic>`), pushes only that branch, and never pushes to `main`, installs through HACS, restarts Home Assistant or changes recipes on it. Reading there is fine.
+- Finish a task with: all tests below passing, the branch pushed, and a short report for the main session (what changed, how it was tested, screenshots for anything visible, what Bart still has to judge).
+- Before the main session merges: bring the branch up to date with `main`, run all the tests again, and merge one branch at a time.
+- Two tasks that both change `app.js` or the prompt in `ai.py` get in each other's way: do those one after the other.
+- GitHub runs the quick tests on every pushed branch (`.github/workflows/tests.yml`: `test_parser.py`, `test_amounts.js`, `start_check.js`). `e2e.py` and `ui_check.js` need a running Home Assistant, so run those yourself, `e2e.py` first (the UI check expects its recipes). In a Linux container: `127.0.0.1 tiktok.com.localhost` in `/etc/hosts`, and `PYTHON=<python3.14> SKIP_NODE=1 ./dev/setup.sh`.
+
 ## Deploy to Bart's Home Assistant
 
-1. Commit and `git push` to `main` (GitHub `B4rtLB/ha-recipes`).
+1. Main session only, after Bart's yes: `git push` to `main` (GitHub `B4rtLB/ha-recipes`).
 2. HACS: refresh and download the repo (HACS id `1452012367`). With the Home Assistant MCP tools: `ha_manage_hacs` `update_information`, then `download`. Without them, Bart does it in HACS → Recipes → ⋮ → Redownload.
    Auto mode may refuse the HACS `download` as a destructive action: then ask Bart, and retry only after his yes.
 3. Restart Home Assistant (`ha_restart`). It takes 1–6 minutes; the MCP server is down meanwhile and may return 502s for a bit.

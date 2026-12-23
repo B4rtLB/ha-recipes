@@ -1,0 +1,33 @@
+# The quick tests, on every branch. The end-to-end and UI tests need a running Home Assistant:
+# run those locally (see CLAUDE.md, "Develop and test").
+name: Quick tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: dev/setup.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Home Assistant (the versions in dev/setup.sh)
+        run: pip install $(grep -oE '"(homeassistant|yt-dlp)==[0-9.]+"' dev/setup.sh | tr -d '"' | sort -u) Pillow
+      - name: Parser, source check, amounts in the PDF
+        run: python dev/test_parser.py
+      - name: Amounts in the app
+        run: node dev/test_amounts.js
+      - name: Service worker and saved list
+        run: node dev/start_check.js
