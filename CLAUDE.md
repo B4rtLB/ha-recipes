@@ -125,7 +125,7 @@ The video tests fetch the fixtures as "TikTok" via `tiktok.com.localhost`, which
 Every change:
 
 ```bash
-dev/.venv/bin/python dev/test_parser.py   # golden tests for parser, JSON-LD reference, source check, amounts in pdf.py (no HA needed)
+dev/.venv/bin/python dev/test_parser.py   # golden tests for parser, JSON-LD reference, source check, amounts in pdf.py (no running HA, but the package: use dev/.venv)
 node dev/test_amounts.js                  # the same amounts.json cases against app.js (no browser, no HA)
 python3 dev/e2e.py        # backend end to end (deletes all recipes in the dev instance)
 node dev/start_check.js   # service worker pruning, the saved list copy, GlassLight's filter (no HA needed)
