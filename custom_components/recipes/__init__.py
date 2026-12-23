@@ -17,7 +17,7 @@ from homeassistant.helpers import config_validation as cv
 
 from . import check, edit, sources
 from .const import CONF_WEBHOOK_ID, DOMAIN, URL_STATIC
-from .pipeline import RecipeProcessor, new_recipe_from_payload
+from .pipeline import RecipeProcessor, async_new_recipe_from_payload
 from .store import RecipeStore
 from .views import FRONTEND, handle_webhook, register_views
 
@@ -59,7 +59,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         data: RecipesData | None = hass.data.get(DOMAIN)
         if data is None:
             raise vol.Invalid("Recipes is not set up")
-        recipe, created = new_recipe_from_payload(
+        recipe, created = await async_new_recipe_from_payload(
             hass, data.store, {"url": call.data["url"], "force": call.data.get("force", False)}
         )
         if created:

@@ -57,6 +57,18 @@ pg = wait(r["id"])
 ok(pg["status"] == "ready" and pg["source"]["url"] == FIX + "/p/curry.html", f"page address found: {pg['source']} {pg.get('error')}")
 ok("page_text" not in pg and "input_text" not in pg and "page_jsonld" not in pg, "no page text leak")
 ok("page from the share sheet" in (pg.get("pipeline_notes") or []) and len(pg.get("shared") or "") < 200, f"page used without fetching {pg.get('pipeline_notes')}")
+def stored(rid):
+    time.sleep(1.5)  # the Store is written a second after a change
+    return json.loads((CONFIG / ".storage" / "recipes.recipes").read_text())["data"]["recipes"][rid]
+sp = stored(pg["id"])
+ok("page_text" not in sp and "image" not in sp["page_jsonld"] and sp["page_jsonld"]["recipeIngredient"] and sp["page_body"].startswith("WEB PAGE TEXT (the same page"),
+   f"the page is kept once: slim JSON-LD and the page text {sorted(sp)}")
+# F2b a whole page without any link to it is read as a page too, not as a note
+s, r, _ = req("POST", "/api/recipes", {"text": "<!DOCTYPE html><html><body><h1>Plain soup</h1><ul><li>2 cups water</li><li>1 pinch salt</li></ul><p>Boil the water and add the salt.</p>" + "<script>var ads = 1;</script>" * 300 + "</body></html>", "force": True})
+nolink = wait(r["id"]); sn = stored(nolink["id"])
+ok(nolink["status"] == "ready" and "page from the share sheet" in (nolink.get("pipeline_notes") or []) and "input_text" not in sn and sn["page_text"].startswith("WEB PAGE TEXT:") and "ads" not in sn["page_text"],
+   f"page without a link {nolink.get('status')} {nolink.get('pipeline_notes')} {sorted(sn)}")
+req("DELETE", f"/api/recipes/{nolink['id']}")
 # F3 rating and photos: a photo is the thumbnail when there is none, otherwise a slide
 s, r, _ = req("PATCH", f"/api/recipes/{a['id']}", {"rating": 4}); ok(s == 200 and r["rating"] == 4, f"rating saved {s}")
 s, r, _ = req("PATCH", f"/api/recipes/{a['id']}", {"rating": 9}); ok(s == 400, f"bad rating rejected {s}")
@@ -135,11 +147,11 @@ s, r, _ = req("POST", "/api/recipes/settings", {"options": {"language": "nl", "t
 ok(s == 200 and r["options"]["language"] == "nl" and r["options"]["transcribe"] is False, f"options saved {s} {r}")
 ok(os.path.exists(CONFIG / ".storage" / "recipes_instagram_cookies.txt"), "saving options keeps the cookies")
 s, r, _ = req("POST", "/api/recipes", {"url": FIX + "/p/curry.html", "force": True}); nl = wait(r["id"])
-dbg = req("GET", f"/api/recipes/{nl['id']}/debug")[1]
+dbg = req("GET", f"/api/recipes/{nl['id']}/debug?full=1")[1]
 ok("in Dutch" in dbg["debug"]["ai"]["prompt"], "new language used without a restart")
 s, r, _ = req("POST", "/api/recipes/settings", {"options": {"language": "source"}}); ok(s == 200, f"no translation {s}")
 s, r, _ = req("POST", "/api/recipes", {"url": FIX + "/p/curry.html", "force": True}); own = wait(r["id"])
-ok("never translate" in req("GET", f"/api/recipes/{own['id']}/debug")[1]["debug"]["ai"]["prompt"], "the recipe's own language")
+ok("never translate" in req("GET", f"/api/recipes/{own['id']}/debug?full=1")[1]["debug"]["ai"]["prompt"], "the recipe's own language")
 req("DELETE", f"/api/recipes/{own['id']}")
 s, r, _ = req("POST", "/api/recipes/settings", {"options": {"ai_task_entity": "ai_task.nope"}}); ok(s == 400, f"unknown entity rejected {s}")
 s, r, _ = req("POST", "/api/recipes/settings", {"options": {"bogus": 1}}); ok(s == 400, f"unknown option rejected {s}")
@@ -156,6 +168,13 @@ ok(d["ai"]["check"]["first"] == ["Time missing: 20 min in “Simmer 20 min.”"]
 ok(nl["check"] == ["Differs from the source: Time missing: 20 min in “Simmer 20 min.”"] and "source_check" not in nl, f"flagged {nl.get('check')}")
 ok(d["ai"]["entity"] == "ai_task.fake_ai" and d["ai"]["output"].startswith("```json") and "SOURCE MATERIAL" in d["ai"]["prompt"], "debug has prompt and raw output")
 ok(d["timings"].get("ai") is not None and d["timings"].get("web") is not None and d["status"] == "ready", f"timings {d['timings']}")
+# debug.json holds each text once, without indentation; the developer view gets long texts cut
+raw = (MEDIA / f"weeknight-chicken-curry-{nl['id']}" / "debug.json").read_text(); rd = json.loads(raw)
+ok("material" not in rd and "prompt" not in rd["ai"] and "⟦material⟧" in rd["ai"]["prompt_template"] and rd["ai"]["retry"]["prompt_after"] and "\n " not in raw[:200],
+   f"debug.json packed {sorted(rd)} {sorted(rd['ai'])}")
+light = req("GET", f"/api/recipes/{nl['id']}/debug")[1]
+ok(light["cut"].get("ai.prompt") == len(d["ai"]["prompt"]) and len(light["debug"]["ai"]["prompt"]) == 3000 and "material" not in light["debug"], f"long texts cut {light.get('cut')}")
+ok(req("GET", f"/api/recipes/{nl['id']}/debug?field=ai.prompt")[1]["value"] == d["ai"]["prompt"], "one text in full")
 vd = req("GET", f"/api/recipes/{b['id']}/debug")[1]["debug"]
 ok(vd["transcript"] == "spoken: two cups of rice" and "download" in vd["timings"] and "transcribe" in vd["timings"] and vd["shared"], f"video debug {vd.get('transcript')} {vd.get('timings')}")
 ed = req("GET", f"/api/recipes/{h_['id']}/debug")[1]["debug"]
@@ -184,7 +203,7 @@ ok(lj["steps"][1]["timers"] == [{"seconds": 1200, "label": "Simmer"}], f"timers 
 s, r, _ = req("POST", HOOK, {"url": "http://tiktok.com.localhost:8000/video.mp4", "force": True}, auth=False); lv = wait(r["id"], 180)
 lvd = req("GET", f"/api/recipes/{lv['id']}/debug")[1]["debug"]
 ok(lv["status"] == "ready" and lvd["mode"] == "lean" and lvd["ai"]["prompt"].startswith("Extract ONE recipe") and "shortcut" not in lvd["ai"], f"lean video recipe {lv.get('status')} {lv.get('error')}")
-ok(lvd["prepared"] and lvd["prepared"][-1].startswith("SPEECH TRANSCRIPT") and lvd["ai"]["output"].count("{") >= 3, "lean keeps the prepared material and the raw output")
+ok(lvd["ai"]["prepared"] and lvd["ai"]["prepared"][-1].startswith("SPEECH TRANSCRIPT") and lvd["ai"]["output"].count("{") >= 3, "lean keeps the prepared material and the raw output")
 g0 = lv["ingredient_groups"][0]["items"]
 ok((g0[0]["qty"], g0[0]["unit"], g0[0]["name"], g0[0]["note"], g0[0]["original"]) == (500, "g", "chicken thighs", "boneless", "1.1 lb"), f"raw string parsed and converted {g0[0]}")
 ok((g0[1]["qty"], g0[1]["qty_max"], g0[1]["unit"]) == (2, 3, "clove") and g0[2]["qty"] == 0.5 and g0[3]["qty"] is None and g0[3]["note"] == "to taste", f"ranges, fractions, to taste {g0[1:]}")

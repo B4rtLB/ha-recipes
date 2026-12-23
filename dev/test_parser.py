@@ -376,6 +376,108 @@ def check_cases():
     yield "a new problem brings it back", texts(r), ["No amount for tofu", "No number of servings"]
 
 
+PAGE = """<!DOCTYPE html><html><head><title>Soup</title><meta property="og:image" content="/og.jpg">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "Recipe", "name": "Soup",
+"image": ["https://example.org/a.jpg"], "recipeIngredient": ["2 cups water", "1 pinch salt"],
+"recipeInstructions": [{"@type": "HowToStep", "text": "Boil the water."}], "aggregateRating": {"ratingValue": 5},
+"review": [{"reviewBody": "Lovely soup, made it twice."}], "nutrition": {"calories": "10 kcal"}}</script>
+<script>var ads = 1;</script></head><body><h1>Soup</h1><p>Boil 2 cups of water for 10 minutes.</p></body></html>"""
+
+
+def debuglog_cases():
+    """debug.json keeps each text once and gives the same record back (debuglog.py)."""
+    log = load("debuglog")
+    rules, note = "RULES\n" + "x" * 50 + "\nSOURCE MATERIAL:\n", "\n\nIT DIFFERED: look again."
+
+    def reading(**pieces):
+        data = {"started": "t", "timings": {"ai": 1.0}, "errors": [], **pieces}
+        data["material"] = log.material(data)
+        prompt = rules + "\n\n".join(data["material"]) + "\nEND"
+        data["ai"] = {"entity": "ai_task.x", "prompt": prompt, "output": "{}", "retry": {"prompt": prompt + note, "output": "{}"}}
+        return data
+
+    def roundtrip(data):
+        return log.unpack(json.loads(json.dumps(log.pack(data))))
+
+    web = reading(input_text=None, url="https://example.org", web_text="SCHEMA.ORG RECIPE (JSON-LD):\n{}", page_text="WEB PAGE TEXT (the same page…):\nBoil.")
+    packed = log.pack(web)
+    yield "debug: the material is not written", "material" in packed, False
+    yield "debug: the prompt holds a mark instead of the material", (packed["ai"]["prompt_template"], packed["ai"]["prompt_holds"]), (rules + log.MARK + "\nEND", "material")
+    yield "debug: the retry prompt is only the note", (packed["ai"]["retry"].get("prompt"), packed["ai"]["retry"]["prompt_after"]), (None, note)
+    yield "debug: pack leaves its input alone", web["ai"]["prompt"].endswith("END") and "material" in web, True
+    yield "debug: read back the same (web)", roundtrip(web), web
+    video = reading(caption="2 eggs", transcript="spoken words", shared="https://tiktok.com/x")
+    yield "debug: material order", log.material(video), ["SOCIAL MEDIA CAPTION:\n2 eggs", "SPEECH TRANSCRIPT OF THE VIDEO:\nspoken words"]
+    yield "debug: read back the same (video)", roundtrip(video), video
+    lean = {"web_text": "WEB PAGE TEXT:\nSoup", "material": ["WEB PAGE TEXT:\nSoup"],
+            "ai": {"prepared": ["Soup", "Boil."], "prompt": "Extract ONE recipe\nSoup\n\nBoil.\n"}, "prepared": ["Soup", "Boil."]}
+    packed = log.pack(lean)
+    yield "debug: lean prompt holds the prepared material", (packed["ai"]["prompt_holds"], "prepared" in packed), ("prepared", False)
+    yield "debug: read back the same (lean)", roundtrip(lean), {k: v for k, v in lean.items() if k != "prepared"}
+    odd = {"web_text": "A", "material": ["A", "B"], "ai": {"prompt": "P A\n\nB"}}
+    yield "debug: material that differs from its pieces is kept", (log.pack(odd)["material"], roundtrip(odd)), (["A", "B"], odd)
+    old = {**reading(web_text="W"), "prepared": None}
+    yield "debug: a file from before packing reads as it was", log.unpack(old), old
+    marked = {"web_text": "W", "material": ["W"], "ai": {"prompt": f"{log.MARK} W"}}
+    yield "debug: a prompt with the mark in it is kept whole", log.pack(marked)["ai"], marked["ai"]
+    edited = {"web_text": "W", "material": ["W"], "ai": {"prompt": "my own prompt"}}
+    yield "debug: an edited prompt without the material is kept whole", roundtrip(edited), edited
+    small, lengths = log.cut({"a": "x" * 10, "b": {"c": ["y" * 5, "ok"]}, "n": 3}, 4)
+    yield "debug: long texts cut", (small, lengths), ({"a": "xxxx", "b": {"c": ["yyyy", "ok"]}, "n": 3}, {"a": 10, "b.c.0": 5})
+    yield "debug: pick one in full", [log.pick(web, "ai.retry.prompt") == web["ai"]["prompt"] + note, log.pick(web, "material.1"), log.pick(web, "material.7"), log.pick(web, "ai.x.y")], [True, web["page_text"], None, None]
+
+
+def page_cases():
+    """What a recipe keeps of a shared page, and the one-off slimming of older records (sources.py)."""
+    sys.path.insert(0, str(ROOT.parent.parent))
+    from custom_components.recipes import sources  # noqa: PLC0415
+
+    url = "https://example.org/soup"
+    content = sources.content_from_html(PAGE, url)
+    fields = sources.page_fields(PAGE, url)
+    yield "page: slim JSON-LD, the page text and the photo", sorted(fields), ["page_body", "page_image", "page_jsonld"]
+    yield "page: no reviews, ratings, nutrition or images kept", sorted(fields["page_jsonld"]), ["name", "recipeIngredient", "recipeInstructions"]
+    page = sources.stored_page({"source": {"url": url}, **fields})
+    yield "page: rebuilt as it was read", (page.text, page.page_text, page.image_url, page.canonical_url), (content.text, content.page_text, "https://example.org/a.jpg", url)
+    yield "page: nothing for a social post", sources.page_fields(PAGE, "https://www.tiktok.com/@a/video/1"), {}
+    plain = sources.page_fields(PAGE.replace("application/ld+json", "text/plain"), None)
+    yield "page: without JSON-LD the page text", (sorted(plain), plain["page_text"].startswith("WEB PAGE TEXT:\nSoup\nBoil 2 cups")), (["page_image", "page_text"], True)
+    yield "page: none kept", sources.stored_page({"source": {"url": url}}), None
+
+    full = content.jsonld
+    old = {"source": {"url": url, "platform": "web"}, "page_text": content.text, "page_jsonld": full, "page_body": content.page_text, "page_image": "i.jpg"}
+    before = sources.stored_page(dict(old))
+    yield "page: an old record is slimmed", (sources.slim_stored_page(old), sorted(old), "review" in old["page_jsonld"]), (True, ["page_body", "page_image", "page_jsonld", "source"], False)
+    after = sources.stored_page(old)
+    yield "page: and reads the same as before", (after.text, after.page_text, after.jsonld == sources.slim_jsonld(before.jsonld)), (before.text, before.page_text, True)
+    yield "page: slimming twice changes nothing", sources.slim_stored_page(old), False
+    social = {"source": {"url": "https://instagram.com/p/x", "platform": "instagram"}, "page_text": "SCHEMA.ORG", "page_image": "i.jpg"}
+    yield "page: an old social post keeps none", (sources.slim_stored_page(social), sorted(social)), (True, ["source"])
+    no_ld = {"source": {"url": url, "platform": "web"}, "page_text": "WEB PAGE TEXT:\nSoup"}
+    yield "page: an old page without JSON-LD stays", (sources.slim_stored_page(no_ld), no_ld["page_text"]), (False, "WEB PAGE TEXT:\nSoup")
+
+
+def payload_cases():
+    """What a share keeps (pipeline.read_payload, run in an executor by the webhook)."""
+    sys.path.insert(0, str(ROOT.parent.parent))
+    from custom_components.recipes import pipeline  # noqa: PLC0415
+
+    def read(**payload):
+        return pipeline.read_payload(payload)["fields"]
+
+    canonical = PAGE.replace("<title>", '<link rel="canonical" href="https://example.org/soup"><title>')
+    got = read(url="https://example.org/soup", text=canonical)
+    yield "share: page with its link", (got["source"], got["shared"], "input_text" in got, sorted(k for k in got if k.startswith("page_"))), (
+        {"url": "https://example.org/soup", "platform": "web"}, "https://example.org/soup", False, ["page_body", "page_image", "page_jsonld"])
+    got = read(text=PAGE)
+    yield "share: page without a link is read as a page", (sorted(got), got["page_jsonld"]["name"]), (["page_body", "page_image", "page_jsonld", "status"], "Soup")
+    got = read(url="https://www.tiktok.com/@a/video/1", text=PAGE)
+    yield "share: social post with a page keeps none of it", sorted(got), ["shared", "source", "status"]
+    got = read(text="Soup\n" + "2 cups water\n" * 3000)
+    yield "share: long text is capped", (len(got["input_text"]), len(got["shared"])), (pipeline.INPUT_TEXT_MAX, 6000)
+    yield "share: a plain link", read(url="https://example.org/soup"), {"status": "queued", "shared": "https://example.org/soup", "source": {"url": "https://example.org/soup", "platform": "web"}}
+
+
 def prep_cases():
     from custom_components.recipes import ai  # noqa: PLC0415
 
@@ -413,7 +515,8 @@ def main():
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     amount_cases()
     prep_cases()
-    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *collection_cases()]:
+    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *collection_cases(),
+                            *debuglog_cases(), *page_cases(), *payload_cases()]:
         total += 1
         if got != want:
             failed += 1

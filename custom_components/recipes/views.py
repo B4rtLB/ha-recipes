@@ -40,8 +40,8 @@ from .const import (
     URL_APP,
     VERSION,
 )
-from . import check, cooked, edit, pantry, pdf, video
-from .pipeline import new_recipe_from_payload, save_upload
+from . import check, cooked, debuglog, edit, pantry, pdf, video
+from .pipeline import async_new_recipe_from_payload, save_upload
 from .store import utcnow_iso
 from .week import week_until
 
@@ -168,7 +168,7 @@ async def create_from_request(hass: HomeAssistant, request: web.Request) -> dict
         raise web.HTTPBadRequest(text="Send a url, text or file")
     if upload and not (payload.get("url") or payload.get("text")):
         payload["force"] = True
-    recipe, created = new_recipe_from_payload(hass, data.store, payload)
+    recipe, created = await async_new_recipe_from_payload(hass, data.store, payload)
     if created:
         if upload:
             name = await save_upload(hass, data.store, recipe["id"], upload[0], upload[1])
@@ -810,7 +810,12 @@ class RecipeDebugView(HomeAssistantView):
     name = "api:recipes:debug"
 
     async def get(self, request: web.Request, recipe_id: str) -> web.Response:
-        """Return debug.json of the last processing run."""
+        """Return debug.json of the last processing run, with long texts cut.
+
+        ``cut`` lists what was cut ({path: full length}). ``?field=ai.prompt`` returns one value in
+        full as {"value": ...} (the developer view loads a block when it is opened); ``?full=1``
+        returns the whole record uncut.
+        """
         hass: HomeAssistant = request.app["hass"]
         if not request["hass_user"].is_admin:
             return self.json_message("Admin only", HTTPStatus.FORBIDDEN)
@@ -819,10 +824,17 @@ class RecipeDebugView(HomeAssistantView):
         if recipe is None:
             return self.json_message("Not found", HTTPStatus.NOT_FOUND)
         debug = await data.processor.read_debug(recipe_id)
+        if field := request.query.get("field"):
+            return self.json({"value": debuglog.pick(debug or {}, field)})
+        cut: dict[str, int] = {}
+        if debug and request.query.get("full") != "1":
+            # the material is shown as its pieces; it only comes with full=1
+            debug, cut = debuglog.cut({k: v for k, v in debug.items() if k != "material"})
         return self.json(
             {
                 "available": debug is not None,
                 "debug": debug or {},
+                "cut": cut,
                 "folder": data.store.media_dir(recipe_id).name,
                 "language": data.processor.options.get(CONF_LANGUAGE, DEFAULT_LANGUAGE),
                 "mode": data.processor.mode(),

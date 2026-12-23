@@ -19,6 +19,9 @@ _LOGGER = logging.getLogger(__name__)
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 
 
+SOCIAL = ("tiktok", "instagram", "youtube")
+
+
 def detect_platform(url: str) -> str:
     """Return tiktok, instagram, youtube or web."""
     host = urlsplit(url).netloc.lower()
@@ -39,6 +42,7 @@ ASSET_HOSTS = (
     "tiktokcdn", "ttwstatic", "byteimg", "ibytedtos", "byteoversea", "tiktokv.", "fbcdn.net",
     "cdninstagram.com", "akamaized.net", "fonts.googleapis.com", "fonts.gstatic.com",
     "googletagmanager.com", "google-analytics.com", "doubleclick.net", "ytimg.com", "ggpht.com",
+    "schema.org",  # the "@context" of every JSON-LD block
 )
 
 
@@ -73,7 +77,8 @@ def is_post_url(url: str) -> bool:
     return False
 
 
-def _is_html(text: str) -> bool:
+def is_html(text: str | None) -> bool:
+    """Is this a whole web page (as some apps and older shortcuts share it) rather than text?"""
     head = (text or "")[:3000].lower()
     return "<html" in head or "<!doctype" in head or "<head" in head or "<script" in head
 
@@ -86,7 +91,7 @@ def page_url(text: str | None) -> str | None:
     recipe card links to "#step" anchors of itself). Script, style and ad links are ignored.
     """
     text = (text or "").replace('\\"', '"')
-    if not _is_html(text):
+    if not is_html(text):
         return None
     for pattern in (
         r"<link[^>]+rel=[\"']canonical[\"'][^>]*href=[\"']([^\"']+)",
@@ -240,6 +245,11 @@ def slim_jsonld(recipe: dict[str, Any]) -> dict[str, Any]:
 def compact_jsonld(recipe: dict[str, Any]) -> str:
     """Strip noisy keys from a JSON-LD recipe for the AI prompt."""
     return json.dumps(slim_jsonld(recipe), ensure_ascii=False)[:30000]
+
+
+def jsonld_block(recipe: dict[str, Any]) -> str:
+    """The material block for a page's JSON-LD (the same from the full or the slim JSON-LD)."""
+    return "SCHEMA.ORG RECIPE (JSON-LD):\n" + compact_jsonld(recipe)
 
 
 def _clean(value: Any) -> str:
@@ -434,7 +444,7 @@ def content_from_html(
     content.image_url = meta_content(html, "og:image", "twitter:image")
     if recipe is not None:
         content.jsonld = recipe
-        content.text = "SCHEMA.ORG RECIPE (JSON-LD):\n" + compact_jsonld(recipe)
+        content.text = jsonld_block(recipe)
         content.image_url = jsonld_image(recipe) or content.image_url
         content.title = recipe.get("name") or content.title
         content.page_text = page_block(html_to_text(html, PAGE_NEXT_TO_JSONLD)) or None
@@ -443,6 +453,57 @@ def content_from_html(
     if content.image_url:
         content.image_url = urljoin(final_url, content.image_url)
     return content
+
+
+# ---------------------------------------------------------------- a page kept with the recipe
+
+PAGE_FIELDS = ("page_text", "page_image", "page_jsonld", "page_body")
+
+
+def page_fields(html: str, url: str | None) -> dict[str, Any]:
+    """What a recipe keeps of a page the phone sent with the share (blocking: regular expressions
+    over up to a megabyte, so run it in an executor).
+
+    With JSON-LD: the slim JSON-LD (`page_jsonld`) and the readable page next to it (`page_body`);
+    its "SCHEMA.ORG RECIPE" block is rebuilt from the JSON-LD when it is read (`stored_page`).
+    Without: the page text (`page_text`). Plus the photo (`page_image`). Nothing for
+    TikTok/Instagram/YouTube links: their caption and video come from the post itself.
+    """
+    if url and detect_platform(url) in SOCIAL:
+        return {}
+    content = content_from_html(html, url or "")
+    fields: dict[str, Any] = {"page_image": content.image_url}
+    if content.jsonld:
+        fields.update(page_jsonld=slim_jsonld(content.jsonld), page_body=content.page_text)
+    else:
+        fields["page_text"] = content.text
+    return {k: v for k, v in fields.items() if v}
+
+
+def stored_page(recipe: dict[str, Any]) -> SourceContent | None:
+    """The page kept with a recipe (`page_fields`), as the pipeline reads it; None when there is none."""
+    jsonld = recipe.get("page_jsonld") or None
+    text = jsonld_block(jsonld) if jsonld else recipe.get("page_text")
+    if not text:
+        return None
+    return SourceContent(
+        text=text, canonical_url=(recipe.get("source") or {}).get("url"), image_url=recipe.get("page_image"),
+        jsonld=jsonld, page_text=recipe.get("page_body"),
+    )
+
+
+def slim_stored_page(recipe: dict[str, Any]) -> bool:
+    """One-off for records saved before `page_fields`: the full JSON-LD and its text block were
+    kept next to each other, also for social posts. Changes the record in place; True if it changed."""
+    before = {k: recipe.get(k) for k in PAGE_FIELDS}
+    if ((recipe.get("source") or {}).get("platform")) in SOCIAL:
+        for key in PAGE_FIELDS:
+            recipe.pop(key, None)
+    elif isinstance(recipe.get("page_jsonld"), dict):
+        recipe["page_jsonld"] = slim_jsonld(recipe["page_jsonld"])
+        if str(recipe.get("page_text") or "").startswith("SCHEMA.ORG"):
+            recipe.pop("page_text")
+    return before != {k: recipe.get(k) for k in PAGE_FIELDS}
 
 
 # ---------------------------------------------------------------- social posts

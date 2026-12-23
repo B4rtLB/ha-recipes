@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from . import ai, edit, faithful, preprocess, sources, video
+from . import ai, debuglog, edit, faithful, preprocess, sources, video
 from .const import (
     CONF_AI_TASK_ENTITY,
     CONF_EXTRACTION_MODE,
@@ -170,7 +170,6 @@ class RecipeProcessor:
         dbg.data["mode"] = mode
         with dbg.step("ai"):
             data = await self._read_recipe(material, attachments, dbg.data.get("jsonld"), mode, dbg.data["ai"])
-        dbg.data["prepared"] = dbg.data["ai"].get("prepared")
 
         if data.get("recipe_found") is False:
             self._set(
@@ -216,10 +215,10 @@ class RecipeProcessor:
             source = {"url": better, "platform": sources.detect_platform(better)} if better else {}
             url = better
             self.store.async_update(recipe_id, {"source": source})
+        page = sources.stored_page(recipe)  # the page the phone sent with the share
         platform = source.get("platform") or (
-            sources.detect_platform(url) if url else ("text" if recipe.get("input_text") else "upload")
+            sources.detect_platform(url) if url else ("text" if recipe.get("input_text") or page else "upload")
         )
-        material: list[str] = []
         attachments: list[Path] = []
         media: dict[str, Any] = dict(recipe.get("media") or {})
         notes: list[str] = []
@@ -227,9 +226,9 @@ class RecipeProcessor:
             shared=recipe.get("shared"), input_text=recipe.get("input_text"), url=url, platform=platform, notes=notes
         )
 
-        # 1. Shared text (copied from somewhere, or a saved note) ----------------
-        if recipe.get("input_text"):
-            material.append("RECIPE TEXT:\n" + recipe["input_text"])
+        # 1. Shared text (copied from somewhere, or a saved note): "input_text" above ---------
+        # The material is built from these pieces at the end (debuglog.material), so
+        # debug.json keeps each of them once.
 
         # 2. Uploaded file (image / PDF from the share sheet) ---------------------
         upload = recipe.get("upload")
@@ -264,8 +263,6 @@ class RecipeProcessor:
                 source["url_canonical"] = social["canonical_url"]
             if social.get("author"):
                 source["author"] = social["author"]
-            if social.get("text"):
-                                material.append("SOCIAL MEDIA CAPTION:\n" + social["text"])
             caption_len = len(social.get("text") or "")
             have_text = _looks_like_recipe(social.get("text", "")) or _looks_like_recipe(
                 recipe.get("input_text") or ""
@@ -280,22 +277,17 @@ class RecipeProcessor:
                     transcript = await self._transcribe(folder / media["video"], social.get("text", ""))
                 dbg.data["transcript"] = transcript
                 if transcript:
-                    material.append("SPEECH TRANSCRIPT OF THE VIDEO:\n" + transcript)
                     notes.append("transcribed")
 
         # 4. Regular web page ----------------------------------------------------
-        elif url and not recipe.get("input_text"):
+        elif page is not None or (url and not recipe.get("input_text")):
             self._set(recipe_id, progress="Reading web page")
             with dbg.step("web"):
-                if recipe.get("page_text"):
+                if page is not None:
                     # the page came from the phone with the share: no need to fetch it again
                     notes.append("page from the share sheet")
-                    web = sources.SourceContent(
-                        text=recipe["page_text"], canonical_url=url,
-                        image_url=recipe.get("page_image"), jsonld=recipe.get("page_jsonld"),
-                        page_text=recipe.get("page_body"),
-                    )
-                    if web.jsonld and not web.page_text:
+                    web = page
+                    if url and web.jsonld and not web.page_text:
                         # shared before the page text was kept: try the server (some sites block it)
                         try:
                             fetched = await sources.fetch_web(self.session, url)
@@ -308,10 +300,8 @@ class RecipeProcessor:
             dbg.data["page_text"] = web.page_text
             if web.jsonld:
                 dbg.data["jsonld"] = sources.slim_jsonld(web.jsonld)
-            material.append(web.text)
-            if web.page_text:
-                material.append(web.page_text)
-            source["url_canonical"] = web.canonical_url
+            if web.canonical_url:
+                source["url_canonical"] = web.canonical_url
             if web.image_url and not media.get("image"):
                 await self._save_remote_image(web.image_url, folder, media, referer=url)
 
@@ -324,7 +314,7 @@ class RecipeProcessor:
             except (aiohttp.ClientError, TimeoutError):
                 pass
 
-        return material, attachments, media, {**source, "platform": platform}, notes
+        return debuglog.material(dbg.data), attachments, media, {**source, "platform": platform}, notes
 
     def mode(self, override: str | None = None) -> str:
         """The extraction mode: classic (the AI does everything) or lean (small models)."""
@@ -488,7 +478,8 @@ class RecipeProcessor:
 
         def write() -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+            # each text once (debuglog.pack), and no indentation: the file can hold a whole page
+            path.write_text(json.dumps(debuglog.pack(data), ensure_ascii=False, separators=(",", ":")))
 
         try:
             await self.hass.async_add_executor_job(write)
@@ -504,7 +495,7 @@ class RecipeProcessor:
                 data = json.loads(path.read_text())
             except (OSError, ValueError):
                 return None
-            return data if isinstance(data, dict) else None
+            return debuglog.unpack(data) if isinstance(data, dict) else None
 
         return await self.hass.async_add_executor_job(read)
 
@@ -555,7 +546,7 @@ class RecipeProcessor:
             for k in ("entity", "prompt", "output", "first_output", "instruction", "at", "mode", "prepared", "shortcut", "check", "retry", "source_check")
         }
         dbg["mode"] = record.get("mode")
-        dbg["prepared"] = record.get("prepared")
+        dbg.pop("prepared", None)  # files before debuglog had it here too; it is in "ai"
         dbg.setdefault("timings", {})["ai"] = record.get("seconds")
         await self._write_debug(recipe_id, dbg)
 
@@ -728,52 +719,65 @@ def _looks_like_recipe(text: str) -> bool:
     return len(amounts) >= 3
 
 
-def new_recipe_from_payload(
-    hass: HomeAssistant, store: RecipeStore, payload: dict[str, Any]
-) -> tuple[dict[str, Any], bool]:
-    """Create a recipe record from a webhook/API payload.
+INPUT_TEXT_MAX = 20000  # characters of shared text kept (a recipe is far shorter; a page is read as a page)
 
-    Returns (recipe, created). Existing URLs are not duplicated unless force=True.
+
+def read_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """What a webhook/API payload shares: {"url", "fields"} with the fields of a new record.
+
+    Blocking (link picking and page parsing run regular expressions over up to a megabyte of
+    HTML): call it in an executor.
     """
     raw_url = payload.get("url")
     if isinstance(raw_url, list):
         raw_url = "\n".join(str(u) for u in raw_url)
     raw_url = str(raw_url or "")
-    text = payload.get("text") or ""
+    text = str(payload.get("text") or "")
     url = sources.best_url(raw_url, text)
     shared = "\n".join(x for x in (raw_url, text) if x).strip()
     if url and text.strip() == url:
         text = ""
     page: dict[str, Any] = {}
-    if url and sources._is_html(text):
-        # The phone sent the page itself (the shortcut reads it there, so sites that block servers work):
-        # keep only its recipe text, photo and recipe data, never the scripts and ads around them.
+    if sources.is_html(text):
+        # The phone sent the page itself (the shortcut reads it there, so sites that block servers
+        # work), or an app shared a whole page without a link: keep only its recipe text, photo and
+        # recipe data (sources.page_fields), never the scripts and ads around them.
         try:
-            content = sources.content_from_html(text, url)
-            page = {
-                "page_text": content.text, "page_image": content.image_url, "page_jsonld": content.jsonld,
-                "page_body": content.page_text,
-            }
-        except Exception:  # noqa: BLE001 - then the server fetches the page itself
-            page = {}
-        text = ""
-        if page:
-            shared = raw_url.strip() or url  # not the page itself: it can be a megabyte of scripts
-    if url and not payload.get("force") and (existing := store.find_by_url(url)):
-        return existing, False
+            page = sources.page_fields(text, url)
+            text = ""
+        except Exception:  # noqa: BLE001 - with a link the server fetches the page itself
+            _LOGGER.debug("Could not read the shared page", exc_info=True)
+            text = "" if url else text
+        if not text:
+            shared = raw_url.strip() or url or ""  # not the page itself: it can be a megabyte of scripts
 
-    data: dict[str, Any] = {"status": STATUS_QUEUED}
+    fields: dict[str, Any] = {"status": STATUS_QUEUED}
     if shared:
         # What the share sheet sent, kept for repairs and debugging.
-        data["shared"] = shared[:6000]
+        fields["shared"] = shared[:6000]
     if url:
-        data["source"] = {"url": url, "platform": sources.detect_platform(url)}
-    data.update({k: v for k, v in page.items() if v})
+        fields["source"] = {"url": url, "platform": sources.detect_platform(url)}
+    fields.update(page)
     if text and len(text) > 40 and (not url or len(text) > len(url) + 40):
         # Shared text that contains a recipe (e.g. copied from somewhere)
-        data["input_text"] = text
-    recipe = store.async_create(data)
-    return recipe, True
+        fields["input_text"] = text[:INPUT_TEXT_MAX]
+    return {"url": url, "fields": fields}
+
+
+async def async_new_recipe_from_payload(
+    hass: HomeAssistant, store: RecipeStore, payload: dict[str, Any]
+) -> tuple[dict[str, Any], bool]:
+    """Create a recipe record from a webhook/API payload.
+
+    Returns (recipe, created). Existing URLs are not duplicated unless force=True. The payload
+    is read in an executor; the duplicate check and the Store write stay on the event loop, with
+    nothing awaited in between.
+    """
+    shared = await hass.async_add_executor_job(read_payload, payload)
+    url = shared["url"]
+    if url and not payload.get("force") and (existing := store.find_by_url(url)):
+        return existing, False
+    return store.async_create(shared["fields"]), True
 
 
 async def save_upload(
@@ -788,4 +792,4 @@ async def save_upload(
     return name
 
 
-__all__ = ["RecipeProcessor", "new_recipe_from_payload", "normalize_url", "save_upload"]
+__all__ = ["RecipeProcessor", "async_new_recipe_from_payload", "normalize_url", "read_payload", "save_upload"]

@@ -2269,10 +2269,33 @@ const Dev = {
     document.body.classList.remove("dev-open");
     ScrollLock.unlock();
   },
-  block(title, text, open = false) {
-    if (text == null || text === "") return "";
-    text = String(text);
-    return `<details ${open ? "open" : ""}><summary>${title}<small>${text.length.toLocaleString("en")} chars</small></summary><pre>${esc(text)}</pre></details>`;
+  // A text of the debug record. `path` names it in the record ("ai.prompt"): the server cuts long
+  // texts, and opening the block loads it in full (bindFull). A list is shown as its joined blocks.
+  block(title, text, open = false, path = null) {
+    if (text == null || text === "" || (Array.isArray(text) && !text.length)) return "";
+    const full = path ? this.fullLength(path, text) : 0;
+    text = Array.isArray(text) ? text.join("\n\n") : String(text);
+    return `<details ${open ? "open" : ""}${full ? ` data-full="${esc(path)}"` : ""}><summary>${title}<small>${(full || text.length).toLocaleString("en")} chars</small></summary><pre>${esc(text)}${full ? "\n…" : ""}</pre></details>`;
+  },
+  // The full length of a text the server cut, 0 when it came whole.
+  fullLength(path, value) {
+    const cut = this.cut || {};
+    if (!Array.isArray(value)) return cut[path] || 0;
+    if (!value.some((_, i) => cut[path + "." + i])) return 0;
+    return value.reduce((n, v, i) => n + (cut[path + "." + i] || String(v).length), 0) + 2 * (value.length - 1);
+  },
+  async fullText(r, path) {
+    const { value } = await api("/" + r.id + "/debug?field=" + encodeURIComponent(path));
+    return value == null ? "" : Array.isArray(value) ? value.join("\n\n") : String(value);
+  },
+  bindFull(el, r) {
+    el.querySelectorAll("details[data-full]").forEach((det) => det.addEventListener("toggle", async () => {
+      const path = det.dataset.full;
+      if (!det.open || !path) return;
+      delete det.dataset.full;
+      try { $("pre", det).textContent = await this.fullText(r, path); }
+      catch (err) { det.dataset.full = path; toast(err.message, 4000); }
+    }));
   },
   async load() {
     const r = this.recipe, el = this.el;
@@ -2284,6 +2307,8 @@ const Dev = {
     catch (err) { if (this.el === el) { el.innerHTML = head + `<p class="hint">${esc(err.message)}</p>`; bindClose(); } return; }
     if (this.el !== el || this.recipe !== r) return;
     const d = res.debug || {}, ai = d.ai || {};
+    this.cut = res.cut || {};
+    let fullPrompt = this.cut["ai.prompt"] ? null : (ai.prompt || ""); // a cut prompt loads when its editor opens
     const kv = (k, v) => (v == null || v === "" ? "" : `<div class="kv"><span>${k}</span><span>${esc(v)}</span></div>`);
     const steps = [["download", "Download video"], ["transcribe", "Speech-to-text"], ["web", "Fetch web page"], ["collect", "All material"], ["ai", "AI"]];
     const timings = steps.filter(([k]) => d.timings && d.timings[k] != null).map(([k, label]) => kv(label, d.timings[k].toFixed(1) + " s")).join("");
@@ -2297,22 +2322,31 @@ const Dev = {
       ${(d.notes || []).length ? `<div class="sub-h">Pipeline notes</div>${d.notes.map((n) => `<div class="dev-note">${esc(n)}</div>`).join("")}` : ""}
       ${errors.length ? `<div class="sub-h">Errors</div>${errors.map((n) => `<div class="dev-note err">${esc(n)}</div>`).join("")}` : ""}
       <div class="sub-h">Material</div>
-      ${this.block("Shared input", d.shared)}${this.block("Saved note / text", d.input_text)}
-      ${this.block("Caption", d.caption)}${this.block("Transcript", d.transcript)}${this.block("Web page", d.web_text)}
+      ${this.block("Shared input", d.shared, false, "shared")}${this.block("Saved note / text", d.input_text, false, "input_text")}
+      ${this.block("Caption", d.caption, false, "caption")}${this.block("Transcript", d.transcript, false, "transcript")}
+      ${this.block("Web page", d.web_text, false, "web_text")}${this.block("Page text next to the JSON-LD", d.page_text, false, "page_text")}
       ${(d.attachments || []).length ? kv("Attachments", d.attachments.join(", ")) : ""}
       <div class="sub-h">AI</div>
-      ${this.block("Prepared material (lean)", (ai.prepared || d.prepared || []).join("\n\n"))}
-      ${this.block("Prompt sent", ai.prompt)}${this.block("Raw output", ai.output)}${this.block("First output (not valid JSON)", ai.unparseable_output)}
+      ${ai.prepared ? this.block("Prepared material (lean)", ai.prepared, false, "ai.prepared") : this.block("Prepared material (lean)", d.prepared, false, "prepared")}
+      ${this.block("Prompt sent", ai.prompt, false, "ai.prompt")}${this.block("Raw output", ai.output, false, "ai.output")}${this.block("First output (not valid JSON)", ai.unparseable_output, false, "ai.unparseable_output")}
       <div class="sub-h">Experiment</div>
       <p class="hint" style="text-align:left">Runs only the AI step again on the material above. Nothing is saved until you confirm.</p>
       <label class="opt"><span>Extraction</span><select class="field" id="dev-mode">
         <option value="">As set (${res.mode === "lean" ? "Lean" : "Classic"})</option>
         <option value="classic">Classic</option><option value="lean">Lean</option></select></label>
       <textarea class="field" id="dev-instr" rows="2" placeholder="Extra instruction (optional)"></textarea>
-      <details class="dev-edit"><summary>Edit the full prompt</summary><textarea class="field mono" id="dev-prompt" rows="14" spellcheck="false">${esc(ai.prompt || "")}</textarea></details>
+      <details class="dev-edit" id="dev-edit"><summary>Edit the full prompt</summary><textarea class="field mono" id="dev-prompt" rows="14" spellcheck="false"${fullPrompt === null ? " disabled placeholder=\"Loading…\"" : ""}>${esc(fullPrompt ?? "")}</textarea></details>
       <div class="actions"><button class="btn primary press" id="dev-run">Re-run AI only</button></div>
       <div id="dev-result"></div>`}`;
     bindClose();
+    this.bindFull(el, r);
+    const editor = $("#dev-edit", el);
+    if (editor && fullPrompt === null) editor.addEventListener("toggle", async () => {
+      if (!editor.open || fullPrompt !== null) return;
+      const area = $("#dev-prompt", el);
+      try { fullPrompt = await this.fullText(r, "ai.prompt"); area.value = fullPrompt; area.disabled = false; }
+      catch (err) { toast(err.message, 4000); }
+    });
     $('[data-dev="retry"]', el)?.addEventListener("click", () => retry(r));
     const run = $("#dev-run", el);
     if (run) run.onclick = async () => {
@@ -2321,7 +2355,7 @@ const Dev = {
       const mode = $("#dev-mode", el).value;
       const runMode = d.mode || "classic";
       // The edited prompt belongs to the mode of the last run; another mode builds its own.
-      const edited = (!mode || mode === runMode) && prompt.trim() !== (ai.prompt || "").trim();
+      const edited = fullPrompt !== null && (!mode || mode === runMode) && prompt.trim() !== fullPrompt.trim();
       if (edited && instruction) prompt += "\n\nEXTRA INSTRUCTION:\n" + instruction;
       run.disabled = true; run.textContent = "Asking the AI…";
       const out = $("#dev-result", el);

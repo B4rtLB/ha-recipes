@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.util import slugify
 
-from . import collection
+from . import collection, sources
 from .check import dismiss
 from .const import STORAGE_KEY, STORAGE_VERSION
 from .cooked import set_cooked
@@ -71,8 +71,46 @@ class RecipeStore:
                 changed = True
         if changed:
             self._schedule_save()
+        await self._async_slim_pages()
         await self.hass.async_add_executor_job(self.root.mkdir, 0o755, True, True)
         await self._async_migrate_folders()
+
+    async def _async_slim_pages(self) -> None:
+        """One-off: keep a shared page once, the way new shares keep it (sources.page_fields).
+
+        Older shares kept a whole page as "input_text" (then read as the user's own note and sent to
+        the AI in full on every reading), and web recipes kept their JSON-LD twice, also social posts.
+        """
+        changed = any([sources.slim_stored_page(recipe) for recipe in self.recipes.values()])
+        todo = [
+            (rid, recipe["input_text"], recipe.get("shared"), (recipe.get("source") or {}).get("url"))
+            for rid, recipe in self.recipes.items()
+            if sources.is_html(recipe.get("input_text"))
+        ]
+
+        def read_all() -> list[tuple[str, str | None, dict[str, Any] | None]]:
+            done = []
+            for rid, html, shared, url in todo:
+                if url and sources.is_asset_url(url):
+                    url = sources.best_url(shared, html)  # as the pipeline repairs such a link
+                try:
+                    done.append((rid, url, sources.page_fields(html, url)))
+                except Exception:  # noqa: BLE001 - keep the record as it is
+                    _LOGGER.warning("Could not read the page kept with recipe %s", rid, exc_info=True)
+            return done
+
+        read = await self.hass.async_add_executor_job(read_all) if todo else []
+        for rid, url, fields in read:
+            recipe = self.recipes[rid]
+            del recipe["input_text"]
+            if url and url != (recipe.get("source") or {}).get("url"):
+                recipe["source"] = {"url": url, "platform": sources.detect_platform(url)}
+            if not any(recipe.get(key) for key in sources.PAGE_FIELDS):
+                recipe.update(fields)
+            changed = True
+        if changed:
+            _LOGGER.info("Kept the shared pages of the recipes once (smaller Store)")
+            self._schedule_save()
 
     async def _async_migrate_folders(self) -> None:
         """One-off: give existing media folders a readable name (<title>-<id>)."""

@@ -229,6 +229,10 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.p
   await page.waitForSelector('#dev-run');
   await page.waitForTimeout(500);
   await shot('7-developer');
+  // the server cuts long texts; opening a block loads it in full
+  await page.click('.dev-panel details[data-full="ai.prompt"] summary');
+  ok(await page.waitForFunction(() => [...document.querySelectorAll('.dev-panel details')].some((d) => d.open && !d.dataset.full && d.querySelector('pre').textContent.length > 3100), null, { timeout: 5000 }).then(() => true, () => false),
+    'a cut debug text loads in full when opened');
   await page.fill('#dev-instr', 'Make it spicier');
   await page.selectOption('#dev-mode', 'lean');
   await page.click('#dev-run');
