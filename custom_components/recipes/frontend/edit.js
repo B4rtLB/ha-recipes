@@ -8,11 +8,7 @@
 window.RecipeEditor = (env) => {
   const { $, $$, esc, I, api, toast, openSheet, store, secondsLabel, unitLabel, itemHTML } = env;
   const LETTERS = "ABCDEFGH";
-  const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 5H7a3 3 0 0 0-3 3v9"/></svg>';
-
   const ICON_PASTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="5" y="4.5" width="14" height="16.5" rx="2.5"/><path d="M9 4.5V3h6v1.5"/></svg>';
-
-  const ICON_PEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg>';
 
   let recipe = null, draft = null, initial = "", root = null, seq = 0, undoTimer = null;
   const key = () => "k" + Date.now().toString(36) + (++seq);
@@ -95,7 +91,7 @@ window.RecipeEditor = (env) => {
   const stepChips = (s) => `${timerChips(s)}<button class="ed-chip ghost" data-timer="new">+ Timer</button>
       ${s.showTip || s.tip ? "" : '<button class="ed-chip ghost" data-act="addtip">+ Tip</button>'}<button class="ed-chip ghost" data-act="addalt">+ Alternative</button>`;
   const stepRow = (s, number, many, first) => `<div class="ed-row" data-step="${s.k}">${remove}<span class="ed-n">${number}</span><div class="ed-main">
-      ${many ? `<label class="ed-name"><span>Name on the switch</span><input value="${esc(s.label)}" data-label placeholder="e.g. ${first ? "Oven" : "Air fryer"}" autocomplete="off" enterkeyhint="done" aria-label="Name of alternative ${number}">${ICON_PEN}</label>` : ""}
+      ${many ? `<label class="ed-name"><span>Name on the switch</span><input value="${esc(s.label)}" data-label placeholder="e.g. ${first ? "Oven" : "Air fryer"}" autocomplete="off" enterkeyhint="done" aria-label="Name of alternative ${number}">${I.pen}</label>` : ""}
       <textarea rows="1" data-text placeholder="What happens in this step?" aria-label="Step ${number}">${esc(s.text)}</textarea>
       ${s.showTip || s.tip ? `<div class="ed-tip"><span>My tip</span><textarea rows="1" data-tip placeholder="Something to remember here" aria-label="Tip">${esc(s.tip)}</textarea></div>` : ""}
       <div class="ed-chips">${stepChips(s)}</div></div>${first ? grab : '<span class="ed-grab off"></span>'}</div>`;
@@ -111,11 +107,11 @@ window.RecipeEditor = (env) => {
         <h2>Ingredients</h2>
         <div id="ed-groups">${draft.groups.map(groupHTML).join("")}</div>
         <div class="ed-more">${pasteSectionButton()}<button class="ed-add" data-act="addgroup">${I.plus}Add section</button>
-          <button class="ed-add" data-act="copy">${ICON_COPY}Copy from another recipe</button></div>
+          <button class="ed-add" data-act="copy">${I.copy}Copy from another recipe</button></div>
         <h2>Steps</h2>
         <div data-steps>${stepsHTML()}</div>
         <button class="ed-add" data-act="addstep">${I.plus}Add step</button>
-        <button class="ed-add" data-act="copysteps">${ICON_COPY}Copy steps</button>${pasteStepsButton()}
+        <button class="ed-add" data-act="copysteps">${I.copy}Copy steps</button>${pasteStepsButton()}
         <h2>Tips</h2>
         <div class="ed-lbl">My tips</div><textarea class="field" rows="3" data-my aria-label="My tips">${esc(draft.myTips)}</textarea>
         <div class="ed-lbl">From the source</div><textarea class="field" rows="3" data-src aria-label="Tips from the source">${esc(draft.sourceTips)}</textarea>
@@ -229,7 +225,7 @@ window.RecipeEditor = (env) => {
   function groupSheet(group) {
     const i = draft.groups.indexOf(group), clip = clipboard().section;
     openSheet(`<div class="menu">
-      <button data-m="copy">${ICON_COPY}Copy section</button>
+      <button data-m="copy">${I.copy}Copy section</button>
       ${clip ? `<button data-m="paste">${ICON_PASTE}Paste “${esc(clip.name || clip.title)}” below</button>` : ""}
       ${i > 0 ? '<button data-m="up">↑&nbsp; Move section up</button>' : ""}
       ${i < draft.groups.length - 1 ? '<button data-m="down">↓&nbsp; Move section down</button>' : ""}

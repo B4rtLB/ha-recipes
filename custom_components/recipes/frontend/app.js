@@ -1664,7 +1664,6 @@ function bindDetail(r) {
 function setupVideo() {
   const hero = $("#hero"), vid = $("#vid"), mute = $("#mute"), fill = $("#fill"), scrub = $("#scrub");
   const full = $("#full"), hint = $("#pullhint"), vtime = $("#vtime");
-  const total = vtime ? vtime.textContent : "";
 
   // While rewinding the video is paused underneath, but still counts as playing.
   const sync = () => { if (!hero.classList.contains("rewinding")) hero.classList.toggle("playing", !vid.paused && !vid.ended); };
@@ -1787,7 +1786,6 @@ function setupVideo() {
   const onHide = () => { if (!document.hidden) return; release(false); if (!vid.paused) vid.pause(); };
   document.addEventListener("visibilitychange", onHide);
   detailCleanup.push(() => { io.disconnect(); document.removeEventListener("visibilitychange", onHide); vid.pause(); vid.removeAttribute("src"); vid.load(); });
-  void total;
 
   // ---- full screen: the video grows to fill the screen inside the page, the
   // recipe stays below it (title over the bottom), so you simply scroll on.
