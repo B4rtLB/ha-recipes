@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import colorsys
 import io
+import math
 import re
 import unicodedata
 import zlib
@@ -120,7 +121,14 @@ def wrap(runs: list[tuple[str, float, bool, tuple]], max_w: float) -> list[list[
 # ------------------------------------------------------------------ amounts (same rules as the app)
 
 
+def js_round(x: float) -> int:
+    """Math.round in JavaScript: halves go up (Python's round() goes to the even number)."""
+    whole = math.floor(x)
+    return whole + 1 if x - whole >= 0.5 else whole
+
+
 def format_qty(q: float | None, unit: str | None) -> str:
+    """Same rule as formatQty in app.js; dev/golden/amounts.json is run against both."""
     if q is None:
         return ""
     u = (unit or "").lower()
@@ -130,22 +138,22 @@ def format_qty(q: float | None, unit: str | None) -> str:
 
     if u in ("g", "ml"):
         if q >= 100:
-            return str(int(q / 5 + 0.5) * 5)
+            return str(js_round(q / 5) * 5)
         if q >= 10:
-            return str(int(q + 0.5))
-        return num(round(q, 1))
+            return str(js_round(q))
+        return num(js_round(q * 10) / 10)
     if u in ("kg", "l"):
-        return num(round(q, 2))
-    whole = int(q)
+        return num(js_round(q * 100) / 100)
+    whole = math.floor(q)
     frac = q - whole
     if frac < 0.06:
-        return str(whole) if whole else (num(round(q, 2)) if q > 0 else "0")
+        return str(whole) if whole else (num(js_round(q * 100) / 100) if q > 0 else "0")
     if frac > 0.94:
         return str(whole + 1)
     best = min(FRACTIONS, key=lambda f: abs(f[0] - frac))
     if abs(best[0] - frac) < 0.06:
         return f"{whole or ''}{best[1]}"
-    return num(round(q, 1))
+    return num(js_round(q * 10) / 10)
 
 
 def minutes_label(minutes: Any) -> str:
@@ -378,7 +386,7 @@ _PART_BEFORE = re.compile(
 # "into each bowl": the listed total is not what goes into one
 _PER_PORTION = re.compile(
     r"\b(?:each|every|per|divide\w*|elke?|iedere?)\b(?:\s+[\w-]+){0,2}?\s+"
-    r"(?:bowls?|plates?|servings?|persons?|portions?|glass(?:es)?|kom(?:men|metjes?)?|bord(?:en|jes?)?|glaz(?:en)|glas|porties?|personen)\b"
+    r"(?:bowls?|plates?|servings?|persons?|portions?|glass(?:es)?|kom(?:men|metjes?)?|bord(?:en|jes?)?|glaz(?:en)|glas|porties?|personen|persoon)\b"
     r"|\bdivid(?:e|ed|ing)\b|\bverde(?:el|eld|len)\b",
     re.IGNORECASE,
 )

@@ -67,8 +67,12 @@ const I = {
 
 // ------------------------------------------------------------------ auth (HA OAuth)
 // A screen held sideways (kitchen screen, laptop, iPhone on its side): the recipe page puts the
-// video (without one: the ingredients) in a fixed column on the right. Same query as in app.css.
+// video (without one: the ingredients) in a fixed column on the right. The only copy of the query:
+// app.css styles html.landscape, set here (registered first, so it is set before onShape runs).
 const LANDSCAPE = matchMedia("(orientation: landscape) and (min-width: 600px)");
+const markLandscape = () => document.documentElement.classList.toggle("landscape", LANDSCAPE.matches);
+markLandscape();
+LANDSCAPE.addEventListener("change", markLandscape);
 const ORIGIN = location.origin;
 const CLIENT_ID = ORIGIN + "/";
 const REDIRECT = ORIGIN + "/recipes/";
@@ -142,8 +146,10 @@ async function api(path, opts = {}) {
 
 // ------------------------------------------------------------------ helpers
 const PLATFORM = { tiktok: "TikTok", instagram: "Instagram", youtube: "YouTube", web: "Web", upload: "Photo", text: "Text", notes: "Notes" };
+// >>> amounts (same rules as pdf.py; dev/test_amounts.js runs this block against dev/golden/amounts.json)
 const PLURAL = { clove: "cloves", can: "cans", bunch: "bunches", slice: "slices", sprig: "sprigs", stalk: "stalks", piece: "pieces", pinch: "pinches", handful: "handfuls", cup: "cups", sheet: "sheets", leaf: "leaves", packet: "packets", jar: "jars", tin: "tins" };
 const unitLabel = (u, q) => (q != null && q > 1 && PLURAL[u]) ? PLURAL[u] : u;
+// <<< amounts
 
 function hash(str) { let h = 2166136261; for (const c of str) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; }
 function genArt(title, big = false) {
@@ -174,6 +180,7 @@ function clock(s) {
   return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(r).padStart(2, "0");
 }
 
+// >>> amounts
 const FRACTIONS = [[0.125, "⅛"], [0.25, "¼"], [0.333, "⅓"], [0.5, "½"], [0.667, "⅔"], [0.75, "¾"]];
 function formatQty(q, unit) {
   if (q == null) return "";
@@ -186,12 +193,13 @@ function formatQty(q, unit) {
   }
   if (["kg", "l"].includes(u)) return String(Math.round(q * 100) / 100).replace(".", ",");
   const whole = Math.floor(q), frac = q - whole;
-  if (frac < 0.06) return String(whole || (q > 0 ? "" : "0")) || String(Math.round(q * 100) / 100);
+  if (frac < 0.06) return String(whole || (q > 0 ? "" : "0")) || String(Math.round(q * 100) / 100).replace(".", ",");
   if (frac > 0.94) return String(whole + 1);
   const best = FRACTIONS.reduce((a, b) => (Math.abs(b[0] - frac) < Math.abs(a[0] - frac) ? b : a));
   if (Math.abs(best[0] - frac) < 0.06) return (whole ? whole : "") + best[1];
   return String(Math.round(q * 10) / 10).replace(".", ",");
 }
+// <<< amounts
 
 // low: under the floating buttons, so it does not cover the one just tapped
 function toast(msg, ms = 2400, low = false) {
@@ -257,6 +265,7 @@ const ScrollLock = {
 
 function applyList(data, at) {
   state.recipes = data.recipes.filter((r) => !deleting.has(r.id) && pendingDelete?.item.id !== r.id);
+  if (data.tag_groups) setTagGroups(data.tag_groups);
   state.collections = data.collections || [];
   state.admin = !!data.is_admin;
   state.loadedAt = at;
@@ -349,13 +358,12 @@ async function refreshLibrary() {
 }
 
 // ------------------------------------------------------------------ library
-// Same groups (and order) as the backend's TAG_GROUPS.
-const TAG_GROUPS = [
-  ["Course", ["Main", "Starter", "Breakfast", "Lunch", "Snack", "Dessert", "Baking", "Sauce"]],
-  ["Protein", ["Chicken", "Beef", "Pork", "Fish", "Seafood", "Vegetarian"]],
-  ["Cuisine", ["Indian", "Somali", "Asian", "MiddleEastern", "Mexican", "Mediterranean", "Dutch"]],
-  ["Extra", ["Quick", "MealPrep", "Video"]],
-];
+// The filter chips: groups and order are TAG_GROUPS in const.py, sent with the list (no list yet,
+// no recipes to filter). "Video" is the app's own chip (has_video, not a tag), last in Extra.
+let TAG_GROUPS = [];
+function setTagGroups(groups) {
+  TAG_GROUPS = groups.map(([name, tags], i) => [name, i === groups.length - 1 ? [...tags, "Video"] : tags]);
+}
 const groupOf = (tag) => (TAG_GROUPS.find(([, tags]) => tags.includes(tag)) || ["Other"])[0];
 const tagLabel = (t) => ({ MiddleEastern: "Middle Eastern", MealPrep: "Meal Prep" })[t] || t;
 
@@ -713,11 +721,11 @@ const UNDO_MS = 6000;
 
 // Without a course filter Shuffle answers "what shall we eat?": recipes that are
 // only a starter, snack, dessert, baking or sauce stay out. No course tag counts as a meal.
-const COURSES = TAG_GROUPS[0][1];
+const courses = () => (TAG_GROUPS.find(([name]) => name === "Course") || ["", []])[1];
 const MEAL_COURSES = ["Main", "Breakfast", "Lunch"];
 function isMeal(r) {
-  const courses = (r.tags || []).filter((t) => COURSES.includes(t));
-  return !courses.length || courses.some((t) => MEAL_COURSES.includes(t));
+  const own = (r.tags || []).filter((t) => courses().includes(t));
+  return !own.length || own.some((t) => MEAL_COURSES.includes(t));
 }
 
 function shufflePool() {
@@ -1224,6 +1232,7 @@ function ingredientRows(r) {
   const keys = contentKeys(flat.map((it) => [it.name, it.unit, it.qty, it.note]));
   return new Map(flat.map((it, i) => [it, keys[i]]));
 }
+// >>> amounts
 // Steps as blocks: an "alt" step is another way of doing the one before it (5A / 5B).
 function stepBlocks(r) {
   const out = [];
@@ -1267,7 +1276,7 @@ function metricAmount(it, factor) {
 // Anything doubtful shows nothing. Same rules as step_texts in pdf.py.
 const PART_BEFORE = /(?:\b(?:half|rest|remaining|remainder|some|part|quarter|third|helft|overige|resterende|deel|kwart|derde|beetje|wat)(?:\s+(?:of|van))?(?:\s+(?:the|de|het))?|\d\s*(?:g|kg|ml|l|tsp|tbsp|el|tl)?(?:\s+(?:of|van))?(?:\s+(?:the|de|het))?)\s*$/i;
 // "into each bowl": the listed total is not what goes into one
-const PER_PORTION = /\b(?:each|every|per|divide\w*|elke?|iedere?)\b(?:\s+[\w-]+){0,2}?\s+(?:bowls?|plates?|servings?|persons?|portions?|glass(?:es)?|kom(?:men|metjes?)?|bord(?:en|jes?)?|glaz(?:en)|glas|porties?|personen)\b|\bdivid(?:e|ed|ing)\b|\bverde(?:el|eld|len)\b/i;
+const PER_PORTION = /\b(?:each|every|per|divide\w*|elke?|iedere?)\b(?:\s+[\w-]+){0,2}?\s+(?:bowls?|plates?|servings?|persons?|portions?|glass(?:es)?|kom(?:men|metjes?)?|bord(?:en|jes?)?|glaz(?:en)|glas|porties?|personen|persoon)\b|\bdivid(?:e|ed|ing)\b|\bverde(?:el|eld|len)\b/i;
 const sentenceAt = (text, at) => {
   const start = Math.max(...[". ", "! ", "? "].map((m) => text.lastIndexOf(m, at) + 1), 0);
   const stop = text.slice(at).search(/[.!?](?:\s|$)/);
@@ -1304,6 +1313,7 @@ function stepTexts(r, factor, units) {
     return [s, html + esc(s.text.slice(at))];
   }));
 }
+// <<< amounts
 
 function ingredientHTML(it, factor = 1, units = "metric") {
   const source = units === "original" && it.original;

@@ -1,0 +1,2084 @@
+{
+ "kind": "amount",
+ "note": "Amounts as the app shows them: formatQty/format_qty (qty, unit, factor), scaleOriginal/scale_original (original, factor) and stepTexts/step_texts (ingredient_groups, steps, factor, units). Run against pdf.py by test_parser.py and against app.js by test_amounts.js; both must pass.",
+ "cases": [
+  {
+   "name": "no amount",
+   "input": {
+    "qty": null,
+    "unit": "g"
+   },
+   "expected": ""
+  },
+  {
+   "name": "g: half rounds up (Python rounded 2.25 to 2,2)",
+   "input": {
+    "qty": 2.25,
+    "unit": "g"
+   },
+   "expected": "2,3"
+  },
+  {
+   "name": "g: 0.15 rounds up to 0,2",
+   "input": {
+    "qty": 0.15,
+    "unit": "g"
+   },
+   "expected": "0,2"
+  },
+  {
+   "name": "g: 9.95 rounds up to 10",
+   "input": {
+    "qty": 9.95,
+    "unit": "g"
+   },
+   "expected": "10"
+  },
+  {
+   "name": "g: 12.5 whole grams",
+   "input": {
+    "qty": 12.5,
+    "unit": "g"
+   },
+   "expected": "13"
+  },
+  {
+   "name": "g: 97.5 whole grams",
+   "input": {
+    "qty": 97.5,
+    "unit": "g"
+   },
+   "expected": "98"
+  },
+  {
+   "name": "g: from 100 in steps of 5",
+   "input": {
+    "qty": 152.5,
+    "unit": "g"
+   },
+   "expected": "155"
+  },
+  {
+   "name": "g: 247 to 245",
+   "input": {
+    "qty": 247,
+    "unit": "g"
+   },
+   "expected": "245"
+  },
+  {
+   "name": "ml: 2.5",
+   "input": {
+    "qty": 2.5,
+    "unit": "ml"
+   },
+   "expected": "2,5"
+  },
+  {
+   "name": "kg: two decimals, half up",
+   "input": {
+    "qty": 1.125,
+    "unit": "kg"
+   },
+   "expected": "1,13"
+  },
+  {
+   "name": "kg: 0.5",
+   "input": {
+    "qty": 0.5,
+    "unit": "kg"
+   },
+   "expected": "0,5"
+  },
+  {
+   "name": "l: 2",
+   "input": {
+    "qty": 2,
+    "unit": "l"
+   },
+   "expected": "2"
+  },
+  {
+   "name": "l: 1.25",
+   "input": {
+    "qty": 1.25,
+    "unit": "l"
+   },
+   "expected": "1,25"
+  },
+  {
+   "name": "tsp: 0.85 rounds up to 0,9",
+   "input": {
+    "qty": 0.85,
+    "unit": "tsp"
+   },
+   "expected": "0,9"
+  },
+  {
+   "name": "tsp: tiny amount with a comma",
+   "input": {
+    "qty": 0.05,
+    "unit": "tsp"
+   },
+   "expected": "0,05"
+  },
+  {
+   "name": "tsp: too tiny shows 0",
+   "input": {
+    "qty": 0.004,
+    "unit": "tsp"
+   },
+   "expected": "0"
+  },
+  {
+   "name": "tsp: zero",
+   "input": {
+    "qty": 0,
+    "unit": "tsp"
+   },
+   "expected": "0"
+  },
+  {
+   "name": "cup: ½",
+   "input": {
+    "qty": 0.5,
+    "unit": "cup"
+   },
+   "expected": "½"
+  },
+  {
+   "name": "cup: 1½",
+   "input": {
+    "qty": 1.5,
+    "unit": "cup"
+   },
+   "expected": "1½"
+  },
+  {
+   "name": "⅓ from 0.333",
+   "input": {
+    "qty": 0.333,
+    "unit": "cup"
+   },
+   "expected": "⅓"
+  },
+  {
+   "name": "2⅔ from 2.65",
+   "input": {
+    "qty": 2.65,
+    "unit": null
+   },
+   "expected": "2⅔"
+  },
+  {
+   "name": "1½ from 1.45",
+   "input": {
+    "qty": 1.45,
+    "unit": null
+   },
+   "expected": "1½"
+  },
+  {
+   "name": "1,4 is no fraction",
+   "input": {
+    "qty": 1.4,
+    "unit": null
+   },
+   "expected": "1,4"
+  },
+  {
+   "name": "3,85 rounds up to 3,9",
+   "input": {
+    "qty": 3.85,
+    "unit": "tbsp"
+   },
+   "expected": "3,9"
+  },
+  {
+   "name": "2.97 becomes 3",
+   "input": {
+    "qty": 2.97,
+    "unit": null
+   },
+   "expected": "3"
+  },
+  {
+   "name": "1.03 becomes 1",
+   "input": {
+    "qty": 1.03,
+    "unit": "clove"
+   },
+   "expected": "1"
+  },
+  {
+   "name": "¾ tsp × 3 = 2¼",
+   "input": {
+    "qty": 0.75,
+    "unit": "tsp",
+    "factor": 3
+   },
+   "expected": "2¼"
+  },
+  {
+   "name": "2 tbsp × 1.5 = 3",
+   "input": {
+    "qty": 2,
+    "unit": "tbsp",
+    "factor": 1.5
+   },
+   "expected": "3"
+  },
+  {
+   "name": "200 g × 1/3",
+   "input": {
+    "qty": 200,
+    "unit": "g",
+    "factor": 0.3333333333333333
+   },
+   "expected": "67"
+  },
+  {
+   "name": "1 egg × 0.5 = ½",
+   "input": {
+    "qty": 1,
+    "unit": null,
+    "factor": 0.5
+   },
+   "expected": "½"
+  },
+  {
+   "name": "unchanged at factor 1",
+   "input": {
+    "original": "1 cup (about 120 g)",
+    "factor": 1
+   },
+   "expected": "1 cup (about 120 g)"
+  },
+  {
+   "name": "1½ cups × 2",
+   "input": {
+    "original": "1½ cups",
+    "factor": 2
+   },
+   "expected": "3 cups"
+  },
+  {
+   "name": "1 ½ cups × 2",
+   "input": {
+    "original": "1 ½ cups",
+    "factor": 2
+   },
+   "expected": "3 cups"
+  },
+  {
+   "name": "1/2 cup × 2",
+   "input": {
+    "original": "1/2 cup",
+    "factor": 2
+   },
+   "expected": "1 cup"
+  },
+  {
+   "name": "1 1/2 lb × 2",
+   "input": {
+    "original": "1 1/2 lb",
+    "factor": 2
+   },
+   "expected": "3 lb"
+  },
+  {
+   "name": "a range: 2-3 oz × 2",
+   "input": {
+    "original": "2-3 oz",
+    "factor": 2
+   },
+   "expected": "4-6 oz"
+  },
+  {
+   "name": "8 oz × 0.5",
+   "input": {
+    "original": "8 oz",
+    "factor": 0.5
+   },
+   "expected": "4 oz"
+  },
+  {
+   "name": "comma decimal: 1,5 cups × 1.5",
+   "input": {
+    "original": "1,5 cups",
+    "factor": 1.5
+   },
+   "expected": "2¼ cups"
+  },
+  {
+   "name": "point decimal: 2.5 oz × 1.3",
+   "input": {
+    "original": "2.5 oz",
+    "factor": 1.3
+   },
+   "expected": "3¼ oz"
+  },
+  {
+   "name": "¾ cup × 1/3",
+   "input": {
+    "original": "¾ cup",
+    "factor": 0.3333333333333333
+   },
+   "expected": "¼ cup"
+  },
+  {
+   "name": "tiny: ⅓ cup × 0.1",
+   "input": {
+    "original": "⅓ cup",
+    "factor": 0.1
+   },
+   "expected": "0,03 cup"
+  },
+  {
+   "name": "two numbers: 1 (14 oz) can × 2",
+   "input": {
+    "original": "1 (14 oz) can",
+    "factor": 2
+   },
+   "expected": "2 (28 oz) can"
+  },
+  {
+   "name": "3 tbsp × 0.75",
+   "input": {
+    "original": "3 tbsp",
+    "factor": 0.75
+   },
+   "expected": "2¼ tbsp"
+  },
+  {
+   "name": "two amounts, the group picks the vinegar",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": "Sauce",
+      "items": [
+       {
+        "name": "hoisin sauce",
+        "qty": 4,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       },
+       {
+        "name": "vinegar",
+        "qty": 1,
+        "qty_max": null,
+        "unit": "tsp",
+        "original": null
+       },
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     },
+     {
+      "name": "Bowl",
+      "items": [
+       {
+        "name": "vinegar",
+        "qty": 3,
+        "qty_max": null,
+        "unit": "tsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add Hoisin sauce and vinegar.",
+      "uses": [
+       {
+        "as": "hoisin sauce",
+        "name": "hoisin sauce",
+        "group": "Sauce"
+       },
+       {
+        "as": "vinegar",
+        "name": "vinegar",
+        "group": "Sauce"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Add Hoisin sauce (4 tbsp) and vinegar (1 tsp)."
+   ]
+  },
+  {
+   "name": "scaled with the servings",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": "Sauce",
+      "items": [
+       {
+        "name": "hoisin sauce",
+        "qty": 4,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       },
+       {
+        "name": "vinegar",
+        "qty": 1,
+        "qty_max": null,
+        "unit": "tsp",
+        "original": null
+       },
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     },
+     {
+      "name": "Bowl",
+      "items": [
+       {
+        "name": "vinegar",
+        "qty": 3,
+        "qty_max": null,
+        "unit": "tsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add Hoisin sauce and vinegar.",
+      "uses": [
+       {
+        "as": "hoisin sauce",
+        "name": "hoisin sauce",
+        "group": "Sauce"
+       },
+       {
+        "as": "vinegar",
+        "name": "vinegar",
+        "group": "Sauce"
+       }
+      ]
+     }
+    ],
+    "factor": 2
+   },
+   "expected": [
+    "Add Hoisin sauce (8 tbsp) and vinegar (2 tsp)."
+   ]
+  },
+  {
+   "name": "two vinegars and no group that matches: nothing",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": "Sauce",
+      "items": [
+       {
+        "name": "hoisin sauce",
+        "qty": 4,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       },
+       {
+        "name": "vinegar",
+        "qty": 1,
+        "qty_max": null,
+        "unit": "tsp",
+        "original": null
+       },
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     },
+     {
+      "name": "Bowl",
+      "items": [
+       {
+        "name": "vinegar",
+        "qty": 3,
+        "qty_max": null,
+        "unit": "tsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add the vinegar.",
+      "uses": [
+       {
+        "as": "vinegar",
+        "name": "vinegar",
+        "group": "Gone"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Add the vinegar."
+   ]
+  },
+  {
+   "name": "part of it, nothing: Add half of the oil.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add half of the oil.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Add half of the oil."
+   ]
+  },
+  {
+   "name": "part of it, nothing: Add the remaining oil.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add the remaining oil.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Add the remaining oil."
+   ]
+  },
+  {
+   "name": "part of it, nothing: Add the rest of the oil.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add the rest of the oil.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Add the rest of the oil."
+   ]
+  },
+  {
+   "name": "part of it, nothing: Add 1 tbsp of the oil.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add 1 tbsp of the oil.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Add 1 tbsp of the oil."
+   ]
+  },
+  {
+   "name": "part of it, nothing: Add some oil.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add some oil.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Add some oil."
+   ]
+  },
+  {
+   "name": "part of it, nothing: Put the oil into each deep bowl.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Put the oil into each deep bowl.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Put the oil into each deep bowl."
+   ]
+  },
+  {
+   "name": "part of it, nothing: Divide the oil over the plates.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Divide the oil over the plates.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Divide the oil over the plates."
+   ]
+  },
+  {
+   "name": "part of it, nothing: Drizzle oil over every plate.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Drizzle oil over every plate.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Drizzle oil over every plate."
+   ]
+  },
+  {
+   "name": "part of it, nothing: Add 1 tbsp oil per serving.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add 1 tbsp oil per serving.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Add 1 tbsp oil per serving."
+   ]
+  },
+  {
+   "name": "not in the text: nothing",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add the boiled water.",
+      "uses": [
+       {
+        "as": "olive oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Add the boiled water."
+   ]
+  },
+  {
+   "name": "only a whole word: Boil is not oil",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Boil, then add oil.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Boil, then add oil (2 tbsp)."
+   ]
+  },
+  {
+   "name": "not inside a longer word",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add the oils.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Add the oils."
+   ]
+  },
+  {
+   "name": "already followed by brackets",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add the oil (warm).",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Add the oil (warm)."
+   ]
+  },
+  {
+   "name": "another sentence divides, this one not",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Divide the rice over the bowls. Heat the oil.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Divide the rice over the bowls. Heat the oil (2 tbsp)."
+   ]
+  },
+  {
+   "name": "signs stay as they are",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Mix salt & oil <well>.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Mix salt & oil (2 tbsp) <well>."
+   ]
+  },
+  {
+   "name": "Dutch, part of it, nothing: Meng de rest van de olie met de azijn.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Meng de rest van de olie met de azijn.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Meng de rest van de olie met de azijn."
+   ]
+  },
+  {
+   "name": "Dutch, part of it, nothing: Besprenkel met de helft van de olie.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Besprenkel met de helft van de olie.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Besprenkel met de helft van de olie."
+   ]
+  },
+  {
+   "name": "Dutch, part of it, nothing: Giet er 1 el olie bij.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Giet er 1 el olie bij.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Giet er 1 el olie bij."
+   ]
+  },
+  {
+   "name": "Dutch, part of it, nothing: Voeg de overige olie toe.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Voeg de overige olie toe.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Voeg de overige olie toe."
+   ]
+  },
+  {
+   "name": "Dutch, part of it, nothing: Voeg de resterende olie toe.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Voeg de resterende olie toe.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Voeg de resterende olie toe."
+   ]
+  },
+  {
+   "name": "Dutch, part of it, nothing: Voeg een deel van de olie toe.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Voeg een deel van de olie toe.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Voeg een deel van de olie toe."
+   ]
+  },
+  {
+   "name": "Dutch, part of it, nothing: Voeg een kwart van de olie toe.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Voeg een kwart van de olie toe.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Voeg een kwart van de olie toe."
+   ]
+  },
+  {
+   "name": "Dutch, part of it, nothing: Voeg een beetje olie toe.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Voeg een beetje olie toe.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Voeg een beetje olie toe."
+   ]
+  },
+  {
+   "name": "Dutch, part of it, nothing: Verdeel de olie over de borden.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Verdeel de olie over de borden.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Verdeel de olie over de borden."
+   ]
+  },
+  {
+   "name": "Dutch, part of it, nothing: Doe wat olie in elke kom.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Doe wat olie in elke kom.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Doe wat olie in elke kom."
+   ]
+  },
+  {
+   "name": "Dutch, part of it, nothing: Schenk de olie in iedere kom.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Schenk de olie in iedere kom.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Schenk de olie in iedere kom."
+   ]
+  },
+  {
+   "name": "Dutch, part of it, nothing: Besprenkel elk bordje met olie.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Besprenkel elk bordje met olie.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Besprenkel elk bordje met olie."
+   ]
+  },
+  {
+   "name": "Dutch, part of it, nothing: Giet de olie in de glazen per persoon.",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Giet de olie in de glazen per persoon.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Giet de olie in de glazen per persoon."
+   ]
+  },
+  {
+   "name": "Dutch, the whole amount",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Giet de olie erbij.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Giet de olie (2 tbsp) erbij."
+   ]
+  },
+  {
+   "name": "Dutch, another sentence divides",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "olie",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Verdeel de rijst over de kommen. Giet de olie erbij.",
+      "uses": [
+       {
+        "as": "olie",
+        "name": "olie"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Verdeel de rijst over de kommen. Giet de olie (2 tbsp) erbij."
+   ]
+  },
+  {
+   "name": "linked in two steps: in neither",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Heat the oil.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     },
+     {
+      "text": "Add oil.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Heat the oil.",
+    "Add oil."
+   ]
+  },
+  {
+   "name": "linked in a step and its alternative: in both",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "oil",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Heat the oil.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ]
+     },
+     {
+      "text": "Add oil.",
+      "uses": [
+       {
+        "as": "oil",
+        "name": "oil"
+       }
+      ],
+      "alt": true
+     }
+    ]
+   },
+   "expected": [
+    "Heat the oil (2 tbsp).",
+    "Add oil (2 tbsp)."
+   ]
+  },
+  {
+   "name": "a range with plural units",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "garlic",
+        "qty": 2,
+        "qty_max": 3,
+        "unit": "clove",
+        "original": null
+       },
+       {
+        "name": "ginger",
+        "qty": 1,
+        "qty_max": null,
+        "unit": "clove",
+        "original": null
+       },
+       {
+        "name": "soy sauce",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       },
+       {
+        "name": "hoisin sauce",
+        "qty": 1,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Fry the garlic.",
+      "uses": [
+       {
+        "as": "garlic",
+        "name": "garlic"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Fry the garlic (2–3 cloves)."
+   ]
+  },
+  {
+   "name": "one clove",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "garlic",
+        "qty": 2,
+        "qty_max": 3,
+        "unit": "clove",
+        "original": null
+       },
+       {
+        "name": "ginger",
+        "qty": 1,
+        "qty_max": null,
+        "unit": "clove",
+        "original": null
+       },
+       {
+        "name": "soy sauce",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       },
+       {
+        "name": "hoisin sauce",
+        "qty": 1,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add the ginger.",
+      "uses": [
+       {
+        "as": "ginger",
+        "name": "ginger"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Add the ginger (1 clove)."
+   ]
+  },
+  {
+   "name": "half a clove",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "garlic",
+        "qty": 2,
+        "qty_max": 3,
+        "unit": "clove",
+        "original": null
+       },
+       {
+        "name": "ginger",
+        "qty": 1,
+        "qty_max": null,
+        "unit": "clove",
+        "original": null
+       },
+       {
+        "name": "soy sauce",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       },
+       {
+        "name": "hoisin sauce",
+        "qty": 1,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add the ginger.",
+      "uses": [
+       {
+        "as": "ginger",
+        "name": "ginger"
+       }
+      ]
+     }
+    ],
+    "factor": 0.5
+   },
+   "expected": [
+    "Add the ginger (½ clove)."
+   ]
+  },
+  {
+   "name": "overlapping words: the first wins",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "garlic",
+        "qty": 2,
+        "qty_max": 3,
+        "unit": "clove",
+        "original": null
+       },
+       {
+        "name": "ginger",
+        "qty": 1,
+        "qty_max": null,
+        "unit": "clove",
+        "original": null
+       },
+       {
+        "name": "soy sauce",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       },
+       {
+        "name": "hoisin sauce",
+        "qty": 1,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Add the soy sauce.",
+      "uses": [
+       {
+        "as": "soy sauce",
+        "name": "soy sauce"
+       },
+       {
+        "as": "sauce",
+        "name": "hoisin sauce"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Add the soy sauce (2 tbsp)."
+   ]
+  },
+  {
+   "name": "amounts are put in from the end",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "garlic",
+        "qty": 2,
+        "qty_max": 3,
+        "unit": "clove",
+        "original": null
+       },
+       {
+        "name": "ginger",
+        "qty": 1,
+        "qty_max": null,
+        "unit": "clove",
+        "original": null
+       },
+       {
+        "name": "soy sauce",
+        "qty": 2,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       },
+       {
+        "name": "hoisin sauce",
+        "qty": 1,
+        "qty_max": null,
+        "unit": "tbsp",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Fry garlic and ginger, then add soy sauce.",
+      "uses": [
+       {
+        "as": "soy sauce",
+        "name": "soy sauce"
+       },
+       {
+        "as": "garlic",
+        "name": "garlic"
+       },
+       {
+        "as": "ginger",
+        "name": "ginger"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Fry garlic (2–3 cloves) and ginger (1 clove), then add soy sauce (2 tbsp)."
+   ]
+  },
+  {
+   "name": "metric",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "milk",
+        "qty": 240,
+        "qty_max": null,
+        "unit": "ml",
+        "original": "1 cup"
+       },
+       {
+        "name": "butter",
+        "qty": 30,
+        "qty_max": null,
+        "unit": "g",
+        "original": "2 tbsp"
+       },
+       {
+        "name": "sugar",
+        "qty": 50,
+        "qty_max": null,
+        "unit": "g",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Warm the milk with the butter and sugar.",
+      "uses": [
+       {
+        "as": "milk",
+        "name": "milk"
+       },
+       {
+        "as": "butter",
+        "name": "butter"
+       },
+       {
+        "as": "sugar",
+        "name": "sugar"
+       }
+      ]
+     }
+    ],
+    "factor": 1.5
+   },
+   "expected": [
+    "Warm the milk (360 ml) with the butter (45 g) and sugar (75 g)."
+   ]
+  },
+  {
+   "name": "original units, scaled; no original keeps metric",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "milk",
+        "qty": 240,
+        "qty_max": null,
+        "unit": "ml",
+        "original": "1 cup"
+       },
+       {
+        "name": "butter",
+        "qty": 30,
+        "qty_max": null,
+        "unit": "g",
+        "original": "2 tbsp"
+       },
+       {
+        "name": "sugar",
+        "qty": 50,
+        "qty_max": null,
+        "unit": "g",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Warm the milk with the butter and sugar.",
+      "uses": [
+       {
+        "as": "milk",
+        "name": "milk"
+       },
+       {
+        "as": "butter",
+        "name": "butter"
+       },
+       {
+        "as": "sugar",
+        "name": "sugar"
+       }
+      ]
+     }
+    ],
+    "factor": 1.5,
+    "units": "original"
+   },
+   "expected": [
+    "Warm the milk (1½ cup) with the butter (3 tbsp) and sugar (75 g)."
+   ]
+  },
+  {
+   "name": "no amount in the list: nothing",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "salt",
+        "qty": null,
+        "qty_max": null,
+        "unit": null,
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Season with salt.",
+      "uses": [
+       {
+        "as": "salt",
+        "name": "salt"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Season with salt."
+   ]
+  },
+  {
+   "name": "crème fraîche",
+   "input": {
+    "ingredient_groups": [
+     {
+      "name": null,
+      "items": [
+       {
+        "name": "crème fraîche",
+        "qty": 100,
+        "qty_max": null,
+        "unit": "ml",
+        "original": null
+       }
+      ]
+     }
+    ],
+    "steps": [
+     {
+      "text": "Stir in the Crème fraîche.",
+      "uses": [
+       {
+        "as": "crème fraîche",
+        "name": "crème fraîche"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "Stir in the Crème fraîche (100 ml)."
+   ]
+  }
+ ]
+}
