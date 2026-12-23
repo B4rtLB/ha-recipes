@@ -37,6 +37,7 @@ from .store import RecipeStore, utcnow_iso
 _LOGGER = logging.getLogger(__name__)
 
 IMAGE_MAX = 15 * 1024 * 1024
+GAP_SECONDS = 10  # a shorter last piece of a video without speech is not worth a warning
 DEBUG_FILE = "debug.json"
 
 
@@ -181,6 +182,7 @@ class RecipeProcessor:
             return
 
         fields = self._fields(data, dbg.data.get("jsonld"), dbg.data["ai"], material)
+        fields["unheard"] = dbg.data.get("transcript_gaps") or []  # "Check this"
         if not media.get("image") and media.get("poster"):
             media["image"] = media["poster"]
         # An edited recipe is kept as "your version" before the new read replaces it.
@@ -266,8 +268,9 @@ class RecipeProcessor:
             ):
                 self._set(recipe_id, progress="Listening to video")
                 with dbg.step("transcribe"):
-                    transcript = await self._transcribe(folder / media["video"], social.get("text", ""))
+                    transcript, gaps = await self._transcribe(folder / media["video"], social.get("text", ""))
                 dbg.data["transcript"] = transcript
+                dbg.data["transcript_gaps"] = gaps
                 if transcript:
                     notes.append("transcribed")
 
@@ -553,8 +556,8 @@ class RecipeProcessor:
         if await self.hass.async_add_executor_job(video.save_image, data, folder / name):
             media[key] = name
 
-    async def _transcribe(self, video_path: Path, caption: str) -> str | None:
-        """Speech-to-text of the video's audio via the configured STT entity."""
+    async def _transcribe(self, video_path: Path, caption: str) -> tuple[str | None, list[str]]:
+        """Speech-to-text of the video's audio via the configured STT entity: the text, and the parts without any."""
         from homeassistant.components import stt  # noqa: PLC0415
 
         entity_id = self.options.get(CONF_STT_ENTITY)
@@ -564,18 +567,13 @@ class RecipeProcessor:
             )
             entity_id = ids[0] if ids else None
         if not entity_id:
-            return None
+            return None, []
         engine = stt.async_get_speech_to_text_entity(self.hass, entity_id)
         if engine is None:
-            return None
-        audio = video_path.with_name("audio.ogg")
-        ok = await self.hass.async_add_executor_job(
-            video.extract_audio, video_path, audio, MAX_TRANSCRIBE_SECONDS
-        )
-        if not ok:
-            return None
-        data = await self.hass.async_add_executor_job(audio.read_bytes)
-        await self.hass.async_add_executor_job(audio.unlink)
+            return None, []
+        pieces = await self.hass.async_add_executor_job(video.audio_pieces, video_path, MAX_TRANSCRIBE_SECONDS)
+        if not pieces:
+            return None, []
 
         language = ai.guess_language(caption)
         supported = engine.supported_languages
@@ -590,17 +588,35 @@ class RecipeProcessor:
             channel=stt.AudioChannels.CHANNEL_MONO,
         )
 
-        async def stream() -> AsyncIterator[bytes]:
-            yield data
+        return await self._listen(engine, metadata, pieces)
 
-        try:
-            result = await engine.internal_async_process_audio_stream(metadata, stream())
-        except Exception as err:  # STT providers raise a variety of errors
-            _LOGGER.info("Transcription failed: %s", err)
-            return None
-        if result.result == stt.SpeechResultState.SUCCESS and result.text:
-            return result.text
-        return None
+    @staticmethod
+    async def _listen(
+        engine: Any, metadata: Any, pieces: list[tuple[float, float, bytes]]
+    ) -> tuple[str | None, list[str]]:
+        """The text of the pieces of a video's sound, and which parts gave none ("0:50-1:40")."""
+        from homeassistant.components import stt  # noqa: PLC0415
+
+        async def hear(data: bytes) -> str | None:
+            async def stream() -> AsyncIterator[bytes]:
+                yield data
+
+            try:
+                result = await engine.internal_async_process_audio_stream(metadata, stream())
+            except Exception as err:  # STT providers raise a variety of errors
+                _LOGGER.info("Transcription failed: %s", err)
+                return None
+            return result.text if result.result == stt.SpeechResultState.SUCCESS else None
+
+        texts, gaps = [], []
+        for start, end, data in pieces:
+            text = (await hear(data) or (await hear(data) if len(pieces) > 1 else None) or "").strip()
+            if text:
+                texts.append(text)
+            elif end - start >= GAP_SECONDS:  # a shorter end is the outro
+                gaps.append(f"{int(start) // 60}:{int(start) % 60:02}-{int(end) // 60}:{int(end) % 60:02}")
+        # nothing at all is a video without speech, not one with a part missing
+        return (" ".join(texts), gaps) if texts else (None, [])
 
     async def _notify(self, recipe_id: str, failed: bool = False) -> None:
         service = (self.options.get(CONF_NOTIFY_SERVICE) or "").strip()

@@ -12,7 +12,7 @@ Also small checks of the other pure modules (edit.py, pdf.py, week.py).
 New fixtures: dev/make_golden.py turns a debug.json into a sanitized golden file.
 """
 
-import importlib.util, json, pathlib, re, sys, types, zlib
+import asyncio, importlib.util, json, pathlib, re, sys, types, zlib
 from datetime import UTC, date, datetime, timedelta
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "custom_components" / "recipes"
@@ -420,6 +420,11 @@ def check_cases():
     differs["source_check"].append("Amount changed: 200 g tofu became 100 g")
     yield "a new difference brings it back", len(texts(differs)), 1
 
+    part = recipe(item("rice", 1, "cup"), unheard=["0:50-1:40"])
+    yield "part of the video not heard", texts(part), ["No speech heard at 0:50-1:40 in the video: something may be missing"]
+    check.dismiss(part, [])
+    yield "it's fine for that part", texts(part), []
+
     own = recipe(item("rice", 1, "cup"), steps_check=True)
     yield "steps the AI made up", texts(own), ["The post doesn't say how to cook it: the AI wrote these steps itself"]
     check.dismiss(own, [])
@@ -461,6 +466,48 @@ def method_cases():
     yield "two instructions in the source: no warning", method.steps_made_up("Just fry it and add sauce", steps), False
     yield "a language it doesn't know: no warning", method.steps_made_up("3 oignons, 200 g de fromage", french), False
     yield "no steps: that is 'No steps'", method.steps_made_up(only_list, []), False
+
+
+def sound_cases():
+    """Long videos go to speech-to-text in pieces (video.cut_times, pipeline._listen)."""
+    from homeassistant.components import stt  # noqa: PLC0415
+
+    from custom_components.recipes.pipeline import RecipeProcessor  # noqa: PLC0415
+
+    video = pure_package("video")
+    loud = lambda seconds: [100.0] * (seconds * 10)  # noqa: E731
+    yield "a short video stays whole", [video.cut_times(loud(55)), video.cut_times([])], [[], []]
+    talk = loud(121)
+    talk[430:434] = [5.0] * 4  # a pause at 43 s
+    talk[900:904] = [5.0] * 4  # and at 90 s
+    yield "cut at the pauses", [round(c) for c in video.cut_times(talk)], [43, 90]
+    talk[470] = 0.0  # one quiet instant is no pause
+    yield "a click is no pause", round(video.cut_times(talk)[0]), 43
+    edges = [0, *video.cut_times(loud(480)), 480]
+    yield "never longer than the service takes", max(b - a for a, b in zip(edges, edges[1:])) <= 55, True
+
+    class Engine:
+        def __init__(self, *answers):
+            self.answers = list(answers)
+
+        async def internal_async_process_audio_stream(self, metadata, stream):
+            async for _ in stream:
+                pass
+            answer = self.answers.pop(0)
+            if answer is None:
+                raise RuntimeError("busy")
+            return stt.SpeechResult(answer or None, stt.SpeechResultState.SUCCESS if answer else stt.SpeechResultState.ERROR)
+
+    def listen(engine, *ends):
+        edges = [0, *ends]
+        return asyncio.run(RecipeProcessor._listen(engine, None, [(a, b, b"x") for a, b in zip(edges, edges[1:])]))
+
+    yield "the pieces become one text", listen(Engine("Fry it.", "Add water."), 50, 100), ("Fry it. Add water.", [])
+    yield "a failed piece is tried again", listen(Engine("Fry it.", None, "Add water."), 50, 100), ("Fry it. Add water.", [])
+    yield "a piece without speech is named", listen(Engine("Fry it.", None, "", "Done."), 50, 100, 121), ("Fry it. Done.", ["0:50-1:40"])
+    yield "a short outro is not", listen(Engine("Fry it.", "", ""), 50, 56), ("Fry it.", [])
+    yield "no speech at all", listen(Engine("", "", "", ""), 50, 100), (None, [])
+    yield "one piece is tried once", listen(Engine(""), 30), (None, [])
 
 
 PAGE = """<!DOCTYPE html><html><head><title>Soup</title><meta property="og:image" content="/og.jpg">
@@ -655,7 +702,7 @@ def main():
         if update:
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     prep_cases()
-    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *method_cases(), *collection_cases(),
+    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *method_cases(), *sound_cases(), *collection_cases(),
                             *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases()]:
         total += 1
         if got != want:

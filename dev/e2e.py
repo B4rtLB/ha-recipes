@@ -120,6 +120,16 @@ cdir = next(MEDIA.glob("*" + c["id"]))
 p = str(cdir / "video.mp4")
 tag = subprocess.run(["ffprobe","-v","error","-select_streams","v:0","-show_entries","stream=codec_tag_string","-of","csv=p=0",p],capture_output=True,text=True).stdout.strip()
 ok(tag == "hvc1", f"hevc retagged {tag}")
+# C2 a video longer than speech-to-text takes at once: heard in two pieces
+long = DEV / "fixtures" / "long.mp4"
+if not long.exists():
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=360x640:rate=5", "-f", "lavfi", "-i", "sine=frequency=330",
+                    "-t", "70", "-af", "volume=0:enable='between(t,44,45)'", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(long)], check=True)
+s, r, _ = req("POST", HOOK, {"url": "http://tiktok.com.localhost:8000/long.mp4"}, auth=False)
+c2 = wait(r["id"], 180)
+heard = req("GET", f"/api/recipes/{c2['id']}/debug?full=1")[1]["debug"]
+ok(heard["transcript"] == "spoken: two cups of rice spoken: two cups of rice" and heard["transcript_gaps"] == [] and "unheard" not in c2, f"long video in pieces {heard.get('transcript')}")
+req("DELETE", f"/api/recipes/{c2['id']}")
 # D upload multipart via webhook
 bnd = uuid.uuid4().hex
 img = open(DEV / "fixtures" / "dish.jpg","rb").read()

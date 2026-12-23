@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from array import array
 import json
 import logging
 from pathlib import Path
@@ -12,6 +13,11 @@ from typing import Any
 from .const import MAX_VIDEO_BYTES
 
 _LOGGER = logging.getLogger(__name__)
+
+# Home Assistant Cloud's speech-to-text reads at most 60 seconds per request and silently drops the rest.
+PIECE_SECONDS = 55
+PIECE_EARLIEST = 35
+LEVEL_STEP = 0.1  # seconds per loudness measurement
 
 # Prefer H.264 + AAC in MP4 so Safari on iOS can always play it inline.
 FORMAT = (
@@ -202,21 +208,56 @@ def poster_from_video(video: Path, dst: Path, at: float = 0.8) -> bool:
     return dst.exists()
 
 
-def extract_audio(video: Path, dst: Path, max_seconds: int) -> bool:
-    """Extract mono 16 kHz Opus/OGG audio for speech-to-text."""
+def cut_times(levels: list[float], longest: float = PIECE_SECONDS, earliest: float = PIECE_EARLIEST) -> list[float]:
+    """Where to cut a sound, in seconds, so that no piece is longer than ``longest``.
+
+    ``levels`` is the loudness per LEVEL_STEP. Each cut is at the quietest moment between
+    ``earliest`` and ``longest`` of its piece: a pause between words, also with music under it.
+    """
+    per, reach = round(longest / LEVEL_STEP), round(earliest / LEVEL_STEP)
+    cuts, start = [], 0
+    while len(levels) - start > per:
+        # three steps together, so one quiet instant inside a word doesn't win
+        at = min(range(start + reach, start + per - 1), key=lambda k: sum(levels[k - 1:k + 2]))
+        cuts.append(round(at * LEVEL_STEP, 2))
+        start = at
+    return cuts
+
+
+def _levels(video: Path, max_seconds: int) -> list[float]:
+    """The loudness of the video's sound per LEVEL_STEP."""
+    rate = 4000
+    raw = subprocess.run(
+        [ffmpeg_bin() or "ffmpeg", "-v", "error", "-i", str(video), "-t", str(max_seconds), "-vn",
+         "-ac", "1", "-ar", str(rate), "-f", "s16le", "-"],
+        check=True, capture_output=True, timeout=300,
+    ).stdout
+    samples = array("h", raw[: len(raw) // 2 * 2])
+    size = round(rate * LEVEL_STEP)
+    return [sum(map(abs, samples[k:k + size])) / size for k in range(0, len(samples), size)]
+
+
+def audio_pieces(video: Path, max_seconds: int) -> list[tuple[float, float, bytes]]:
+    """The video's sound for speech-to-text as (start, end, mono 16 kHz Opus/OGG), in pieces the service accepts."""
     ff = ffmpeg_bin()
     if ff is None:
-        return False
+        return []
     try:
-        subprocess.run(
-            [ff, "-y", "-v", "error", "-i", str(video), "-t", str(max_seconds), "-vn",
-             "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "24k", "-f", "ogg", str(dst)],
-            check=True, capture_output=True, timeout=300,
-        )
-    except subprocess.SubprocessError as err:
+        levels = _levels(video, max_seconds)
+        edges = [0.0, *cut_times(levels), round(len(levels) * LEVEL_STEP, 2)]
+        pieces = []
+        for start, end in zip(edges, edges[1:]):
+            data = subprocess.run(
+                [ff, "-v", "error", "-ss", str(start), "-i", str(video), "-t", str(round(end - start, 2)), "-vn",
+                 "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "24k", "-f", "ogg", "-"],
+                check=True, capture_output=True, timeout=300,
+            ).stdout
+            if len(data) > 1000:
+                pieces.append((start, end, data))
+    except (OSError, subprocess.SubprocessError) as err:
         _LOGGER.debug("Audio extraction failed: %s", err)
-        return False
-    return dst.exists() and dst.stat().st_size > 1000
+        return []
+    return pieces
 
 
 def write_bytes(path: Path, data: bytes) -> None:

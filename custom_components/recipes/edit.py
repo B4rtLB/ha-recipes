@@ -223,6 +223,7 @@ def mark_edit(recipe: dict[str, Any], changes: dict[str, Any], now: str) -> dict
     if any(k in changes and changes[k] != recipe.get(k) for k in ("ingredient_groups", "steps")):
         out["source_check"] = []  # you have been through it: "Differs from the source" is about the read
         out["amount_check"] = []
+        out["unheard"] = []
         if "steps" in changes and changes["steps"] != recipe.get("steps"):
             out["steps_check"] = False
     if "servings" in changes and changes["servings"] != recipe.get("servings"):

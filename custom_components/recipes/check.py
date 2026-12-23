@@ -8,6 +8,7 @@ the page after a second try (faithful.py); it shows as "Differs from the source"
 ``recipe["amount_check"]`` is where the parser read an ingredient line differently from the AI
 and its amount was used instead (amounts.py); it shows as "Amount read again".
 ``recipe["steps_check"]`` is set when a video post never said how to cook it (method.py).
+``recipe["unheard"]`` is the parts of a video the speech-to-text gave no text for (pipeline._listen).
 """
 
 from __future__ import annotations
@@ -73,6 +74,9 @@ def problems(recipe: dict[str, Any], staples: list[str]) -> list[tuple[str, str]
         out.append(("steps", "No steps"))
     elif recipe.get("steps_check"):
         out.append(("steps_made_up", "The post doesn't say how to cook it: the AI wrote these steps itself"))
+    unheard = [str(part) for part in recipe.get("unheard") or [] if part]
+    if unheard:
+        out.append((f"unheard:{','.join(unheard)}", f"No speech heard at {', '.join(unheard)} in the video: something may be missing"))
     if not recipe.get("servings") and not recipe.get("servings_text"):
         out.append(("servings", "No number of servings"))
     differs = [str(text) for text in recipe.get("source_check") or [] if text]
