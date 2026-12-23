@@ -315,6 +315,83 @@ def collection_cases():
     yield "not endless", refused(collection.create, lists, "one more"), "ValueError"
 
 
+def lock_cases():
+    """One media lock per recipe (locks.py, store.py): no waiting across recipes, the rename
+    or removal that had to wait is done on release. Runs the real store on a temp folder."""
+    import asyncio, tempfile  # noqa: PLC0415
+
+    sys.path.insert(0, str(ROOT.parent.parent))
+    from custom_components.recipes import store as store_mod  # noqa: PLC0415
+
+    store_mod.Store = lambda *args: None  # no HA storage: nothing is saved here
+
+    class Hass:  # just what the store touches
+        config = types.SimpleNamespace(path=lambda *p: str(pathlib.Path(tmp, *p)))
+
+        async def async_add_executor_job(self, fn, *args):
+            return await asyncio.to_thread(fn, *args)
+
+    async def scenario():
+        st = store_mod.RecipeStore(Hass())
+        st.root = pathlib.Path(tmp) / "recipes"
+        st._schedule_save = lambda: None
+        out = {}
+        for rid, title in (("aaaa", "Soup"), ("bbbb", "Cake"), ("cccc", "Pie")):
+            st.recipes[rid] = {"id": rid, "title": title, "folder": f"{title.lower()}-{rid}"}
+            (st.root / st.recipes[rid]["folder"]).mkdir(parents=True)
+        go, held = asyncio.Event(), asyncio.Event()
+
+        async def reading():  # the pipeline on Soup: holds its lock until told to stop
+            async with st.media_lock("aaaa"):
+                held.set()
+                await go.wait()
+                out["write after delete"] = (st.root / "soup-aaaa").is_dir()
+
+        task = asyncio.create_task(reading())
+        await held.wait()
+        async with asyncio.timeout(1):
+            async with st.media_lock("bbbb"):  # a photo on Cake
+                out["other recipe waits"] = False
+        out["busy"] = (st._locks.busy("aaaa"), st._locks.busy("bbbb"))
+        st.recipes["aaaa"]["title"] = "Tomato soup"
+        await asyncio.wait_for(st.async_rename_media("aaaa"), 1)
+        out["rename while busy waits"] = sorted(p.name for p in st.root.iterdir())
+        st.recipes["bbbb"]["title"] = "Apple cake"
+        await st.async_rename_media("bbbb")
+        out["rename when free"] = st.recipes["bbbb"]["folder"]
+        await asyncio.wait_for(st.async_delete("aaaa"), 1)
+        out["deleted at once"] = "aaaa" in st.recipes
+        go.set()
+        await task
+        await st.async_delete("cccc")
+        await st.async_delete("cccc")  # twice: nothing happens
+        out["after"] = (sorted(p.name for p in st.root.iterdir()), len(st._locks), st._deleted)
+
+        # The same recipe still waits for itself; the rename waits for the last holder.
+        order = []
+
+        async def hold(name, pause):
+            async with st.media_lock("bbbb"):
+                order.append(name)
+                await asyncio.sleep(pause)
+                st.recipes["bbbb"]["title"] = f"Cake {name}"
+
+        await asyncio.gather(hold("first", 0.05), hold("second", 0))
+        out["same recipe in turn"] = (order, st.recipes["bbbb"]["folder"], sorted(p.name for p in st.root.iterdir()))
+        return out
+
+    with tempfile.TemporaryDirectory() as tmp:
+        got = asyncio.run(scenario())
+    yield "lock: another recipe does not wait", got["other recipe waits"], False
+    yield "lock: busy is per recipe", got["busy"], (True, False)
+    yield "lock: rename of a busy folder is left for later", got["rename while busy waits"], ["cake-bbbb", "pie-cccc", "soup-aaaa"]
+    yield "lock: rename of a free folder at once", got["rename when free"], "apple-cake-bbbb"
+    yield "lock: delete does not wait for the reading", got["deleted at once"], False
+    yield "lock: the reading still has its folder", got["write after delete"], True
+    yield "lock: no orphan folder, no leftovers", got["after"], (["apple-cake-bbbb"], 0, {})
+    yield "lock: same recipe in turn, renamed by the last", got["same recipe in turn"], (["first", "second"], "cake-second-bbbb", ["cake-second-bbbb"])
+
+
 def pantry_cases():
     """Which ingredients are pantry staples (pantry.py)."""
     pantry = pure_package("pantry")
@@ -516,7 +593,7 @@ def main():
     amount_cases()
     prep_cases()
     for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *collection_cases(),
-                            *debuglog_cases(), *page_cases(), *payload_cases()]:
+                            *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases()]:
         total += 1
         if got != want:
             failed += 1

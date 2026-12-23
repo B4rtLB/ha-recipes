@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, date, datetime
 import logging
 from pathlib import Path
@@ -18,6 +18,7 @@ from . import collection, sources
 from .check import dismiss
 from .const import STORAGE_KEY, STORAGE_VERSION
 from .cooked import set_cooked
+from .locks import RecipeLocks
 from .pantry import DEFAULT_STAPLES
 from .week import set_week
 
@@ -52,9 +53,11 @@ class RecipeStore:
         self._staples: list[str] | None = None  # None: the starting list
         self.collections: list[dict[str, str]] = []
         self.root = media_root(hass)
-        # Held by the pipeline while it writes into a media folder, so a folder
-        # is never renamed under it.
-        self.media_lock = asyncio.Lock()
+        # One lock per recipe, held while writing into its media folder (the pipeline
+        # for the whole reading, a photo for a moment), so a folder is never renamed
+        # or removed under it. Whoever releases it does the rename or removal that waited.
+        self._locks = RecipeLocks(self._settle_media)
+        self._deleted: dict[str, dict[str, Any]] = {}  # deleted while their folder was busy
 
     async def async_load(self) -> None:
         """Load recipes from disk."""
@@ -193,29 +196,44 @@ class RecipeStore:
         recipe = self.recipes.get(recipe_id) or {}
         return self.root / (recipe.get("folder") or recipe_id)
 
-    async def async_rename_media(self, recipe_id: str, *, locked: bool = False) -> None:
+    def media_lock(self, recipe_id: str) -> AbstractAsyncContextManager[None]:
+        """``async with store.media_lock(id):`` while writing into that recipe's folder.
+
+        Waits only for the same recipe. On release the folder is renamed to match the
+        title, or removed when the recipe was deleted meanwhile.
+        """
+        return self._locks.hold(recipe_id)
+
+    async def async_rename_media(self, recipe_id: str) -> None:
         """Name the media folder after the recipe title: <slug-of-title>-<id>.
 
-        The pipeline calls this with locked=True when it has finished. Other
-        callers are skipped while the pipeline is busy; it renames at the end.
+        While the recipe's folder is busy (being read) this returns at once: the
+        rename is done when that lock is released.
         """
-        if not locked:
-            if self.media_lock.locked():
-                return
-            async with self.media_lock:
-                await self.async_rename_media(recipe_id, locked=True)
+        if self._locks.busy(recipe_id):
             return
-        recipe = self.recipes.get(recipe_id)
-        if recipe is None:
-            return
-        old = recipe.get("folder") or recipe_id
-        new = folder_name(recipe)
-        if new == old:
-            return
-        if await self.hass.async_add_executor_job(_rename, self.root / old, self.root / new):
-            if recipe_id in self.recipes:
-                recipe["folder"] = new
-                self._schedule_save()
+        async with self.media_lock(recipe_id):
+            pass  # renaming is part of releasing the lock
+
+    async def _settle_media(self, recipe_id: str) -> None:
+        """Under the recipe's lock, as it is released: match the folder to the title,
+        or remove the folder of a recipe that was deleted while it was busy."""
+        for _ in range(3):  # the title can change again while a rename runs
+            recipe = self.recipes.get(recipe_id)
+            if recipe is None:
+                break
+            old = recipe.get("folder") or recipe_id
+            new = folder_name(recipe)
+            if new == old:
+                break
+            if not await self.hass.async_add_executor_job(_rename, self.root / old, self.root / new):
+                break
+            recipe["folder"] = new  # also when deleted meanwhile: removed below by this name
+            self._schedule_save()
+        gone = self._deleted.pop(recipe_id, None)
+        if gone is not None:
+            folder = self.root / (gone.get("folder") or recipe_id)
+            await self.hass.async_add_executor_job(shutil.rmtree, folder, True)
 
     @callback
     def async_create(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -264,11 +282,19 @@ class RecipeStore:
         return recipe
 
     async def async_delete(self, recipe_id: str) -> None:
-        """Delete a recipe and its media."""
-        folder = self.media_dir(recipe_id)
-        self.recipes.pop(recipe_id, None)
+        """Delete a recipe and its media.
+
+        The recipe is gone at once. Its folder is removed under the recipe's lock: now,
+        or, while it is being read, by the pipeline when it lets go of the folder.
+        """
+        recipe = self.recipes.pop(recipe_id, None)
+        if recipe is None:
+            return
         self._schedule_save()
-        await self.hass.async_add_executor_job(shutil.rmtree, folder, True)
+        self._deleted[recipe_id] = recipe
+        if not self._locks.busy(recipe_id):
+            async with self.media_lock(recipe_id):
+                pass  # removing the folder is part of releasing the lock
 
     @callback
     def find_by_url(self, url: str) -> dict[str, Any] | None:
