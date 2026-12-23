@@ -35,8 +35,7 @@ const link = source.match(/^\/\/ >>> ah link.*\n([\s\S]*?)^\/\/ <<< ah link$/m)[
 const ahListUrl = vm.runInNewContext(link + "\nahListUrl");
 const wanted = [{ id: 598995, packs: 1 }, { id: 7, packs: 0 }, { id: 944, packs: 2 }];
 const links = [
-  [ahListUrl(wanted, false), "https://www.ah.nl/mijnlijst/add-multiple?p=598995:1&p=944:2"],
-  [ahListUrl(wanted, true), "https://www.ah.nl/mijnlijst//add-multiple?p=598995:1&p=944:2"],
+  [ahListUrl(wanted), "https://www.ah.nl/mijnlijst/add-multiple?p=598995:1&p=944:2"],
 ];
 
 const doc = JSON.parse(fs.readFileSync(CASES, "utf8"));
