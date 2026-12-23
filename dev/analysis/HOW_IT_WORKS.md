@@ -111,24 +111,23 @@ The goal is a list of text blocks for the AI, each with a label, plus files to a
 
 ### 1.5 The AI call (`_read_recipe`)
 
-There are two ways of reading, set under Settings → Extraction:
-
-- **Classic** (what you use): one big prompt (`ai.PROMPT` in
+One big prompt (`ai.PROMPT` in
   [ai.py](../../custom_components/recipes/ai.py)) with all rules: metric units with the original
   amount kept, one step per cooking stage, step tips, alternatives (oven or air fryer), timers,
   "Get ready first" jobs, ingredient groups, links from step words to ingredients (`uses`),
-  tags. The AI returns JSON. If the JSON cannot be read, the call is made once more.
-- **Lean** (an unfinished experiment for small local models): the material is cut down first
-  ([preprocess.py](../../custom_components/recipes/preprocess.py)), the AI only returns raw lines,
-  and [parser.py](../../custom_components/recipes/parser.py) works out amounts, units and timers.
-  A complete JSON-LD page skips the AI except for a tiny call that picks tags.
+  tags. The AI returns JSON. If the JSON cannot be read, the call is made once more. Afterwards
+  [parser.py](../../custom_components/recipes/parser.py) reads each ingredient's source line again
+  and puts clear conversion slips right (`amounts.py`).
+
+(A second way of reading for small local models, "lean mode", was removed in December 2026; see
+[LOCAL_MODE.md](LOCAL_MODE.md).)
 
 The language option decides whether the recipe stays in its own language (the default) or is
 translated to English or Dutch.
 
 ### 1.6 Checking against the source
 
-Only for web pages with JSON-LD, in classic mode
+Only for web pages with JSON-LD
 ([faithful.py](../../custom_components/recipes/faithful.py)):
 
 - `review` holds the AI's reading against the page: is every ingredient there with the same
@@ -208,8 +207,8 @@ collection.
 | **Recipe page** | Video or picture (tap to play, pull down for full screen, hold a side for 2x), title, stars, cooked line, facts, source link, collections, "Check this", photos, ingredients (servings stepper, Metric / Original), shopping list, Get ready first, steps with timers and alternatives, tips, Cooked it. Landscape puts the video (or the ingredients) in a fixed right column. | `detailHTML`, `bindDetail`, `setupVideo` |
 | **••• menu** | Open original, Share as PDF, Edit, Copy from another recipe, Add photo, Restore, Uncheck, Read recipe again, Developer (admins), Delete. | `openMoreSheet` |
 | **Editor** | Full screen. Title, servings, ingredient lines typed as text ("200 g tofu, cubed", read by the server's parser), sections, steps with timers, tips and alternatives, drag to reorder, copy and paste between recipes. Nothing is saved until Done; a draft survives leaving the app. | [edit.js](../../custom_components/recipes/frontend/edit.js), server side [edit.py](../../custom_components/recipes/edit.py) |
-| **Developer view** | For admins: everything in `debug.json` (material, prompt, raw output, timings, errors) and "Re-run AI only" with an extra instruction, an edited prompt or the other extraction mode. Shows current next to new and saves only on confirm. | `Dev` in app.js, `/debug` endpoints in views.py |
-| **Settings** | Timer mode, and for admins the integration options (AI Task, language, extraction, speech-to-text, to-do list, notify), Instagram cookies, pantry staples, version info, webhook link, sign out. | `openSettingsSheet`, `SettingsView` |
+| **Developer view** | For admins: everything in `debug.json` (material, prompt, raw output, timings, errors) and "Re-run AI only" with an extra instruction, or an edited prompt. Shows current next to new and saves only on confirm. | `Dev` in app.js, `/debug` endpoints in views.py |
+| **Settings** | Timer mode, and for admins the integration options (AI Task, language, speech-to-text, to-do list, notify), Instagram cookies, pantry staples, version info, webhook link, sign out. | `openSettingsSheet`, `SettingsView` |
 
 Sheets (the menus that slide up) all come from one function, `openSheet`, which also pins the
 page behind them (`ScrollLock`, needed because iOS ignores the usual trick in Home Screen apps).
@@ -227,10 +226,9 @@ page behind them (`ScrollLock`, needed because iOS ignores the usual trick in Ho
 | `pipeline.py` | The queue and the whole reading of a recipe (collect → AI → check → save), `debug.json`, the developer re-run. |
 | `sources.py` | Links (which one is the recipe), web download, JSON-LD, readable page text, the social fallback. |
 | `video.py` | yt-dlp, ffmpeg, posters, audio for speech-to-text, image conversion. |
-| `ai.py` | The prompts, the AI Task call (with attachments), reading the JSON reply, `normalize`, lean helpers. |
+| `ai.py` | The prompts, the AI Task call (with attachments), reading the JSON reply, `normalize` |
 | `faithful.py` | Holding the reading against the page (section 1.6). |
-| `parser.py` | Reading an ingredient line or step text without AI: amounts, units, conversion to metric, timers. Used by the editor, the lean mode and the source check. |
-| `preprocess.py` | Lean mode only: cuts captions and pages down to the recipe. |
+| `parser.py` | Reading an ingredient line or step text without AI: amounts, units, conversion to metric, timers. Used by the editor, the source check and the second reading of the AI's amounts. |
 | `edit.py` | Checking hand edits, reading typed lines, versions (original / mine), moving tips. |
 | `check.py` | The "Check this" flag. |
 | `pantry.py` | Pantry staples and the whole-name matching. |
@@ -284,7 +282,7 @@ for web recipes, `versions` (original and/or your version), rating, heart, `week
 
 ## 5. Testing
 
-- `dev/test_parser.py`: golden tests for the pure Python parts (parser, preprocess, JSON-LD,
+- `dev/test_parser.py`: golden tests for the pure Python parts (parser, JSON-LD,
   page text, the source check, editing, PDF amounts, This week, cooked log, collections, pantry,
   "Check this"). No Home Assistant needed. 146 cases, all passing at `44f241d`.
 - `dev/e2e.py`: the backend end to end against a local test Home Assistant with a fake AI that

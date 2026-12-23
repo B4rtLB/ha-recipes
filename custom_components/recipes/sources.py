@@ -283,11 +283,11 @@ def _instruction_steps(node: Any) -> list[str]:
 
 
 def jsonld_to_data(recipe: dict[str, Any]) -> dict[str, Any] | None:
-    """Build the lean AI output from a schema.org Recipe, without any AI.
+    """What a schema.org Recipe says, without any AI: the reference the source check
+    (``faithful.reference``) holds the AI's reading against.
 
     None when the JSON-LD has no usable ingredients and steps. Title, times, servings,
-    ingredient lines and steps come from the page; tags and (if missing) the description
-    are left to a very small AI call.
+    raw ingredient lines and step texts come from the page.
     """
     ingredients = recipe.get("recipeIngredient")
     if isinstance(ingredients, str):

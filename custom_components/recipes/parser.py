@@ -1,7 +1,7 @@
 """Deterministic recipe text parsing: amounts, units, metric conversion, timers.
 
-This is the work a small local model gets wrong, so the "lean" extraction mode takes it
-away from the AI. Pure Python on purpose (no Home Assistant imports): it is unit-tested on
+Used by the editor (typed lines), the source check (faithful.py) and the second reading of
+the AI's amounts (amounts.py). Pure Python on purpose (no Home Assistant imports): it is unit-tested on
 its own with golden fixtures (dev/test_parser.py).
 """
 

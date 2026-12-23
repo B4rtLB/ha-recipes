@@ -57,15 +57,7 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   await page.$eval('.sheet', (s) => s.scrollTo(0, 330));
   await page.waitForTimeout(200);
   await shot('1d-settings-options');
-  ok(await page.$eval('[data-opt="extraction_mode"]', (e) => [...e.options].map((o) => o.value).join()) === 'classic,lean', 'settings: extraction mode choice');
-  await page.selectOption('[data-opt="extraction_mode"]', 'lean');
-  await page.waitForTimeout(400);
-  ok((await page.evaluate(async () => {
-    const t = JSON.parse(localStorage.getItem('recipes.auth')).access;
-    return (await (await fetch('/api/recipes/settings', { headers: { Authorization: 'Bearer ' + t } })).json()).options.extraction_mode;
-  })) === 'lean', 'extraction mode saved from the app');
-  await page.selectOption('[data-opt="extraction_mode"]', 'classic');
-  await page.waitForTimeout(400);
+  ok(!(await page.$('[data-opt="extraction_mode"]')), 'settings: no extraction mode choice (lean mode is gone)');
   await page.selectOption('[data-opt="language"]', 'nl');
   await page.click('[data-opt-toggle="transcribe"]');
   await page.waitForTimeout(500);
@@ -117,12 +109,21 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   const holdChecks = async (where, y) => {
     const W = page.viewportSize().width, right = W - 30, left = 30;
     // 2x starts with a jump over the speed-change freeze (last measured 0.5 s)
+    // Wait for what is tested, not for a fixed time: a busy or headless browser stalls on the
+    // seek, so where the clock is after N ms says nothing. The jump is made the moment 2x starts
+    // (2 x 0.5 s); the freeze is measured once a frame past the jump shows, then stored.
     await page.evaluate(() => localStorage.setItem('recipes.ffStall', '0.5'));
     await playFrom(1);
+    const before = await page.$eval('#vid', (v) => v.currentTime);
     await touchAt('touchStart', right, y);
-    await page.waitForTimeout(700);
-    const ff = await page.evaluate(() => [document.querySelector('#vid').currentTime, +localStorage.getItem('recipes.ffStall')]);
-    ok(ff[0] > 2.6 && ff[1] < 0.5 && ff[1] > 0.2, `${where}: 2x jumps ahead and remembers the freeze ${ff.map((n) => n.toFixed(2))}`);
+    await page.waitForFunction(() => document.querySelector('#vid').playbackRate === 2, null, { timeout: 3000 }).catch(() => {});
+    const jumped = await page.$eval('#vid', (v) => v.currentTime);
+    await page.waitForFunction(() => localStorage.getItem('recipes.ffStall') !== '0.5', null, { timeout: 4000 }).catch(() => {});
+    const stall = +(await page.evaluate(() => localStorage.getItem('recipes.ffStall')));
+    ok(jumped - before >= 0.95 && stall !== 0.5 && stall >= 0.25 && stall <= 0.8,
+      `${where}: 2x jumps ahead and remembers the freeze ${before.toFixed(2)} -> ${jumped.toFixed(2)}, stall ${stall.toFixed(2)}`);
+    // the "2x" pill fades in
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.speed-hint')).opacity === '1', null, { timeout: 2000 }).catch(() => {});
     let v = await video();
     ok(v.rate === 2 && !v.paused && !v.muted && v.hint === '1', `${where}: hold right plays 2x ${JSON.stringify(v)}`);
     await shot(`hold-forward-${where}`);
@@ -239,12 +240,11 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   ok(await page.waitForFunction(() => [...document.querySelectorAll('.dev-panel details')].some((d) => d.open && !d.dataset.full && d.querySelector('pre').textContent.length > 3100), null, { timeout: 5000 }).then(() => true, () => false),
     'a cut debug text loads in full when opened');
   await page.fill('#dev-instr', 'Make it spicier');
-  await page.selectOption('#dev-mode', 'lean');
+  ok(!(await page.$('#dev-mode')), 'developer view: no extraction mode picker');
   await page.click('#dev-run');
   await page.waitForSelector('#dev-save');
   await page.waitForTimeout(1500);
-  ok((await page.textContent('#dev-result .sub-h')).startsWith('Result · Lean'), 'developer view re-runs in lean mode');
-  ok((await page.$$eval('#dev-result .cmp div', (d) => d.map((x) => x.textContent).join(' '))).includes('200 °C (400 °F)'), 'lean result shows the converted temperature');
+  ok((await page.textContent('#dev-result .sub-h')).startsWith('Result · '), 'developer view re-runs the AI');
   ok((await page.$$('.cmp-k')).length >= 5, 'experiment shows current next to new');
   await shot('8-developer-result');
   await page.click('#dev-save');

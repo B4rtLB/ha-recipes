@@ -39,7 +39,7 @@ def material(data: dict[str, Any]) -> list[str]:
 
 
 def _texts(data: dict[str, Any], ai: dict[str, Any]) -> dict[str, str]:
-    """The big texts a prompt can contain: the material (classic) or the prepared material (lean)."""
+    """The big texts a prompt can contain: the material, or the prepared material in files from the removed lean mode."""
     return {
         "material": "\n\n".join(data.get("material") or []),
         "prepared": "\n\n".join(ai.get("prepared") or []),

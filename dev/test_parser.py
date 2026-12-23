@@ -1,7 +1,7 @@
 """Golden tests for the deterministic part of reading a recipe (no Home Assistant needed).
 
 Covers dev/golden/*.json: ingredient parsing and metric conversion, step text and timers,
-the preprocessing of captions / transcripts / web text, the JSON-LD shortcut, and the check of
+what a page's JSON-LD says without AI (the source check's reference), and the check of
 a reading against its page (faithful.py), and the amounts as the app shows them (amounts.json:
 pdf.py here, the same cases against app.js in dev/test_amounts.js).
 Also small checks of the other pure modules (edit.py, pdf.py, week.py).
@@ -28,24 +28,26 @@ def load(name):
     return mod
 
 
-parser, preprocess = load("parser"), load("preprocess")
+parser = load("parser")
 
 
 def jsonld_case(recipe):
-    """What the JSON-LD shortcut produces without AI (ingredients parsed, steps with timers)."""
+    """What a page's JSON-LD says without AI (sources.jsonld_to_data, the source check's
+    reference), with its lines read by the parser and timers found in its steps."""
     # sources.py needs aiohttp and the package for .const; import it as part of the package
     sys.path.insert(0, str(ROOT.parent.parent))
-    from custom_components.recipes import ai, sources  # noqa: PLC0415
+    from custom_components.recipes import sources  # noqa: PLC0415
 
     data = sources.jsonld_to_data(recipe)
     if data is None:
         return None
-    full = ai.lean_to_full(data)
+    items = [parser.parse_ingredient(line) for g in data["ingredient_groups"] for line in g["items"]]
+    steps = [parser.convert_text(text) for text in data["steps"]]
     return {
         "title": data["title"], "servings": data["servings"], "servings_text": data["servings_text"],
         "minutes": [data["prep_min"], data["cook_min"], data["total_min"]], "hints": data["_hints"],
-        "ingredients": [[i["qty"], i["unit"], i["name"], i["note"], i["original"]] for g in full["ingredient_groups"] for i in g["items"]],
-        "steps": [[s["text"], [[t["seconds"], t["label"]] for t in s["timers"]]] for s in full["steps"]],
+        "ingredients": [[i["qty"], i["unit"], i["name"], i["note"], i["original"]] for i in items],
+        "steps": [[text, [[t["seconds"], t["label"]] for t in parser.find_timers(text)]] for text in steps],
     }
 
 
@@ -56,8 +58,6 @@ def run(kind, case):
     if kind == "step":
         text = parser.convert_text(value)
         return {"text": text, "timers": [[t["seconds"], t["label"]] for t in parser.find_timers(text)]}
-    if kind == "prepare":
-        return preprocess.prepare(value)
     if kind == "jsonld":
         return jsonld_case(value)
     if kind == "html":
@@ -191,13 +191,11 @@ def read_cases():
         [[None, None, None], ["Oven", None, "Turn once."], ["Air fryer", True, None], [None, None, None]]
     yield "a read recipe can be saved by the editor", edit.clean_steps(steps), steps
     prompt = ai.build_prompt("x", "en")
-    prompts = [prompt, ai.build_lean_prompt("x", "en"), ai.build_tags_prompt({}, "en")]
-    yield "no example tags for the model to copy", [bool(re.search(r'"tags": \["[A-Z]', p)) for p in prompts], [False] * 3
+    yield "no example tags for the model to copy", bool(re.search(r'"tags": \["[A-Z]', prompt)), False
     yield "the prompt asks for them", [w in prompt for w in ('"tip"', '"alt"', '"label"', "{{")], [True, True, True, False]
     own = ai.build_prompt("x", "source")
     yield "the recipe's own language: no translating", ["never translate" in own, "translate if" in own, "Starter" in own], [True, False, True]
     yield "a language setting still translates", ["Write all text in Dutch" in ai.build_prompt("x", "nl"), "never translate" in prompt], [True, False]
-    yield "the short prompts too", ["the language of the recipe" in p for p in (ai.build_lean_prompt("x", "source"), ai.build_tags_prompt({}, "source"))], [True, True]
 
 
 def week_cases():

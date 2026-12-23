@@ -15,7 +15,7 @@ import voluptuous as vol
 from homeassistant.helpers import config_validation as cv
 
 from . import check, edit, sources
-from .const import CONF_WEBHOOK_ID, DOMAIN, URL_STATIC
+from .const import CONF_WEBHOOK_ID, DOMAIN, OLD_EXTRACTION_MODE, URL_STATIC
 from .pipeline import RecipeProcessor, async_new_recipe_from_payload
 from .store import RecipeStore
 from .views import FRONTEND, handle_webhook, register_views
@@ -194,6 +194,13 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Recipes from a config entry."""
+    if OLD_EXTRACTION_MODE in entry.data or OLD_EXTRACTION_MODE in entry.options:
+        # lean mode was removed (Dec 2026): forget its option
+        hass.config_entries.async_update_entry(
+            entry,
+            data={k: v for k, v in entry.data.items() if k != OLD_EXTRACTION_MODE},
+            options={k: v for k, v in entry.options.items() if k != OLD_EXTRACTION_MODE},
+        )
     store = RecipeStore(hass)
     await store.async_load()
     processor = RecipeProcessor(hass, store, {**entry.data, **entry.options})

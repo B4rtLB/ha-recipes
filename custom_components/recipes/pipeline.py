@@ -17,18 +17,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from . import ai, debuglog, edit, faithful, preprocess, sources, video
+from . import ai, debuglog, edit, faithful, sources, video
 from .const import (
     CONF_AI_TASK_ENTITY,
-    CONF_EXTRACTION_MODE,
     CONF_LANGUAGE,
     CONF_NOTIFY_SERVICE,
     CONF_STT_ENTITY,
     CONF_TRANSCRIBE,
-    DEFAULT_EXTRACTION_MODE,
     DEFAULT_LANGUAGE,
-    EXTRACTION_LEAN,
-    EXTRACTION_MODES,
     LANGUAGE_SOURCE,
     MAX_TRANSCRIBE_SECONDS,
     STATUS_ERROR,
@@ -170,10 +166,8 @@ class RecipeProcessor:
             raise ValueError("Nothing found to read a recipe from (empty caption and no video audio)")
 
         self._set(recipe_id, progress="Writing recipe", media=media, source=source)
-        mode = self.mode()
-        dbg.data["mode"] = mode
         with dbg.step("ai"):
-            data = await self._read_recipe(material, attachments, dbg.data.get("jsonld"), mode, dbg.data["ai"])
+            data = await self._read_recipe(material, attachments, dbg.data.get("jsonld"), dbg.data["ai"])
 
         if data.get("recipe_found") is False:
             self._set(
@@ -319,51 +313,28 @@ class RecipeProcessor:
 
         return debuglog.material(dbg.data), attachments, media, {**source, "platform": platform}, notes
 
-    def mode(self, override: str | None = None) -> str:
-        """The extraction mode: classic (the AI does everything) or lean (small models)."""
-        mode = override or self.options.get(CONF_EXTRACTION_MODE, DEFAULT_EXTRACTION_MODE)
-        return mode if mode in EXTRACTION_MODES else DEFAULT_EXTRACTION_MODE
-
     async def _read_recipe(
         self,
         material: list[str],
         attachments: list[Path],
         jsonld: dict[str, Any] | None,
-        mode: str,
         record: dict[str, Any],
         instruction: str | None = None,
         prompt: str | None = None,
     ) -> dict[str, Any]:
         """Material in, recipe data in the full shape out (ready for ``ai.normalize``).
 
-        Classic: one big prompt, the AI converts and calculates. Lean: the material is cut
-        down first, the AI returns raw strings and the parser does the units and timers; a
-        JSON-LD recipe skips the AI for ingredients and steps altogether.
+        One prompt: the AI reads the whole recipe, converts and calculates. A web page with JSON-LD
+        is held against it (``_check_source``) and read once more when the reading differs.
         """
         language = self.options.get(CONF_LANGUAGE, DEFAULT_LANGUAGE)
-        record["mode"] = mode
-        if mode != EXTRACTION_LEAN:
-            prompt = prompt or ai.build_prompt("\n\n".join(material) or "(see attachment)", language, instruction)
-            data = await self._extract(prompt, attachments, record)
-            ref = None if attachments else self._reference(jsonld)
-            if ref is None or data.get("recipe_found") is False:
-                record["source_check"] = []
-                return data
-            return await self._check_source(data, ref, prompt, attachments, material, language, record)
-
-        if any(block.startswith("SCHEMA.ORG") for block in material):
-            # lean mode reads the JSON-LD as before; the page text next to it is for classic
-            material = [block for block in material if not block.startswith("WEB PAGE TEXT (the same page")]
-        prepared = preprocess.prepare(material)
-        record["prepared"] = prepared
-        record["prepared_chars"] = sum(len(p) for p in prepared)
-        shortcut = None if (attachments or prompt) else self._jsonld_shortcut(jsonld, language)
-        if shortcut is not None:
-            record["shortcut"] = "jsonld"
-            return await self._finish_shortcut(shortcut, language, record, instruction)
-        prompt = prompt or ai.build_lean_prompt("\n\n".join(prepared) or "(see attachment)", language, instruction)
+        prompt = prompt or ai.build_prompt("\n\n".join(material) or "(see attachment)", language, instruction)
         data = await self._extract(prompt, attachments, record)
-        return ai.lean_to_full(data) if data.get("recipe_found") is not False else data
+        ref = None if attachments else self._reference(jsonld)
+        if ref is None or data.get("recipe_found") is False:
+            record["source_check"] = []
+            return data
+        return await self._check_source(data, ref, prompt, attachments, material, language, record)
 
     @staticmethod
     def _reference(jsonld: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -372,7 +343,7 @@ class RecipeProcessor:
 
     def _fields(self, data: dict[str, Any], jsonld: dict[str, Any] | None, record: dict[str, Any]) -> dict[str, Any]:
         """AI output -> recipe fields: cleaned up, the source's own times, what differs from the source."""
-        fields = faithful.anchor(ai.normalize(data), None if record.get("shortcut") else self._reference(jsonld))
+        fields = faithful.anchor(ai.normalize(data), self._reference(jsonld))
         fields["source_check"] = list(record.get("source_check") or [])
         # where the parser and the AI read an amount differently (amounts.py): debug.json and the log
         record["amounts"] = fields.pop("amount_log", [])
@@ -419,38 +390,6 @@ class RecipeProcessor:
         record["check"]["kept"] = "first"
         record["source_check"] = first.problems
         return data
-
-    @staticmethod
-    def _jsonld_shortcut(jsonld: dict[str, Any] | None, language: str) -> dict[str, Any] | None:
-        """Recipe data straight from schema.org JSON-LD, when it is complete and in our language."""
-        if not jsonld:
-            return None
-        data = sources.jsonld_to_data(jsonld)
-        if data is None:
-            return None
-        if language == LANGUAGE_SOURCE:
-            return data
-        text = " ".join(data["steps"][:3])
-        return data if ai.guess_language(text) == language else None  # else the AI translates it
-
-    async def _finish_shortcut(
-        self, data: dict[str, Any], language: str, record: dict[str, Any], instruction: str | None
-    ) -> dict[str, Any]:
-        """Tags and a description for a JSON-LD recipe from a very small AI call."""
-        full = ai.lean_to_full(data)
-        record["ingredient_count"] = sum(len(g["items"]) for g in full["ingredient_groups"])
-        try:
-            reply = await self._extract(ai.build_tags_prompt(data, language, instruction), [], record)
-            tags = reply.get("tags")
-            full["tags"] = tags if isinstance(tags, list) else []
-            if reply.get("description") and not data.get("description"):
-                full["description"] = reply["description"]
-        except (ValueError, HomeAssistantError, TimeoutError) as err:
-            # Never lose a recipe over a missing tag: ai.normalize still guesses the protein.
-            record["tags_error"] = f"{type(err).__name__}: {err}"
-            _LOGGER.info("Tag step failed, saving the recipe without AI tags: %s", err)
-        full.pop("_hints", None)
-        return full
 
     async def _extract(self, prompt: str, attachments: list[Path], record: dict[str, Any]) -> dict[str, Any]:
         """The AI step on its own: prompt + attachments in, parsed JSON out."""
@@ -509,18 +448,11 @@ class RecipeProcessor:
         recipe_id: str,
         instruction: str | None = None,
         prompt: str | None = None,
-        mode: str | None = None,
     ) -> dict[str, Any]:
-        """Run only the AI step again on the cached material. Nothing is saved.
-
-        ``mode`` ("classic" or "lean") compares the two ways of reading on the same material;
-        without it the configured mode is used.
-        """
+        """Run only the AI step again on the cached material. Nothing is saved."""
         dbg = await self.read_debug(recipe_id)
         if not dbg or not (dbg.get("material") or dbg.get("attachments")):
             raise ValueError("No cached material for this recipe yet. Use “Read recipe again” first.")
-        if mode is not None and mode not in EXTRACTION_MODES:
-            raise ValueError(f"Unknown mode: {mode}")
         folder = self.store.media_dir(recipe_id)
         names = [n for n in dbg.get("attachments") or [] if isinstance(n, str) and "/" not in n]
         attachments = await self.hass.async_add_executor_job(
@@ -529,7 +461,7 @@ class RecipeProcessor:
         record: dict[str, Any] = {"at": utcnow_iso(), "instruction": instruction or None}
         started = time.monotonic()
         data = await self._read_recipe(
-            dbg.get("material") or [], attachments, dbg.get("jsonld"), self.mode(mode), record, instruction, prompt
+            dbg.get("material") or [], attachments, dbg.get("jsonld"), record, instruction, prompt
         )
         record["seconds"] = round(time.monotonic() - started, 2)
         found = data.get("recipe_found") is not False
@@ -549,10 +481,10 @@ class RecipeProcessor:
         dbg = await self.read_debug(recipe_id) or {}
         dbg["ai"] = {
             k: record.get(k)
-            for k in ("entity", "prompt", "output", "first_output", "instruction", "at", "mode", "prepared", "shortcut", "check", "retry", "source_check", "amounts")
+            for k in ("entity", "prompt", "output", "first_output", "instruction", "at", "check", "retry", "source_check", "amounts")
         }
-        dbg["mode"] = record.get("mode")
-        dbg.pop("prepared", None)  # files before debuglog had it here too; it is in "ai"
+        for old in ("mode", "prepared"):  # from the removed lean mode, in older files
+            dbg.pop(old, None)
         dbg.setdefault("timings", {})["ai"] = record.get("seconds")
         await self._write_debug(recipe_id, dbg)
 
