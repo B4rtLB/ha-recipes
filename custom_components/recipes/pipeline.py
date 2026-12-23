@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from . import ai, debuglog, edit, faithful, method, sources, video
+from . import ai, debuglog, edit, faithful, method, moments, sources, video
 from .const import (
     CONF_AI_TASK_ENTITY,
     CONF_LANGUAGE,
@@ -181,7 +181,7 @@ class RecipeProcessor:
             await self._notify(recipe_id, failed=True)
             return
 
-        fields = self._fields(data, dbg.data.get("jsonld"), dbg.data["ai"], material)
+        fields = self._fields(data, dbg.data, dbg.data["ai"], material)
         fields["unheard"] = dbg.data.get("transcript_gaps") or []  # "Check this"
         if not media.get("image") and media.get("poster"):
             media["image"] = media["poster"]
@@ -264,13 +264,16 @@ class RecipeProcessor:
             if (
                 media.get("video")
                 and self.options.get(CONF_TRANSCRIBE, True)
-                and method.needs_listening(social.get("text"), recipe.get("input_text"))
+                and media.get("has_audio") is not False  # also with a complete caption: the steps get their place in the video
             ):
                 self._set(recipe_id, progress="Listening to video")
                 with dbg.step("transcribe"):
-                    transcript, gaps = await self._transcribe(folder / media["video"], social.get("text", ""))
+                    transcript, gaps, times = await self._transcribe(folder / media["video"], social.get("text", ""))
                 dbg.data["transcript"] = transcript
-                dbg.data["transcript_gaps"] = gaps
+                dbg.data["transcript_times"] = times
+                # a part without speech only matters when the recipe depends on what is said
+                needed = method.needs_listening(social.get("text"), recipe.get("input_text"))
+                dbg.data["transcript_gaps"] = gaps if needed else []
                 if transcript:
                     notes.append("transcribed")
 
@@ -340,10 +343,15 @@ class RecipeProcessor:
         return faithful.reference(sources.jsonld_to_data(jsonld)) if jsonld else None
 
     def _fields(
-        self, data: dict[str, Any], jsonld: dict[str, Any] | None, record: dict[str, Any], material: list[str]
+        self, data: dict[str, Any], read: dict[str, Any], record: dict[str, Any], material: list[str]
     ) -> dict[str, Any]:
-        """AI output -> recipe fields: cleaned up, the source's own times, what differs from the source."""
-        fields = faithful.anchor(ai.normalize(data), self._reference(jsonld))
+        """AI output -> recipe fields: cleaned up, the source's own times, what differs from the source.
+
+        ``read`` is the debug record: what was gathered for this reading.
+        """
+        fields = faithful.anchor(ai.normalize(data), self._reference(read.get("jsonld")))
+        length = ((read.get("download") or {}).get("video") or {}).get("duration")
+        moments.place(fields.get("steps") or [], read.get("transcript"), read.get("transcript_times"), length)
         fields["source_check"] = list(record.get("source_check") or [])
         # where the parser and the AI read an amount differently (amounts.py): debug.json and the log
         record["amounts"] = fields.pop("amount_log", [])
@@ -469,7 +477,7 @@ class RecipeProcessor:
         )
         record["seconds"] = round(time.monotonic() - started, 2)
         found = data.get("recipe_found") is not False
-        record["fields"] = self._fields(data, dbg.get("jsonld"), record, dbg.get("material") or []) if found else None
+        record["fields"] = self._fields(data, dbg, record, dbg.get("material") or []) if found else None
         self.experiments[recipe_id] = record
         return record
 
@@ -556,8 +564,8 @@ class RecipeProcessor:
         if await self.hass.async_add_executor_job(video.save_image, data, folder / name):
             media[key] = name
 
-    async def _transcribe(self, video_path: Path, caption: str) -> tuple[str | None, list[str]]:
-        """Speech-to-text of the video's audio via the configured STT entity: the text, and the parts without any."""
+    async def _transcribe(self, video_path: Path, caption: str) -> tuple[str | None, list[str], list[float]]:
+        """Speech-to-text of the video's audio via the configured STT entity: the text, the parts without any, each word's time."""
         from homeassistant.components import stt  # noqa: PLC0415
 
         entity_id = self.options.get(CONF_STT_ENTITY)
@@ -567,13 +575,13 @@ class RecipeProcessor:
             )
             entity_id = ids[0] if ids else None
         if not entity_id:
-            return None, []
+            return None, [], []
         engine = stt.async_get_speech_to_text_entity(self.hass, entity_id)
         if engine is None:
-            return None, []
+            return None, [], []
         pieces = await self.hass.async_add_executor_job(video.audio_pieces, video_path, MAX_TRANSCRIBE_SECONDS)
         if not pieces:
-            return None, []
+            return None, [], []
 
         language = ai.guess_language(caption)
         supported = engine.supported_languages
@@ -592,9 +600,9 @@ class RecipeProcessor:
 
     @staticmethod
     async def _listen(
-        engine: Any, metadata: Any, pieces: list[tuple[float, float, bytes]]
-    ) -> tuple[str | None, list[str]]:
-        """The text of the pieces of a video's sound, and which parts gave none ("0:50-1:40")."""
+        engine: Any, metadata: Any, pieces: list[tuple[float, float, bytes, list[float]]]
+    ) -> tuple[str | None, list[str], list[float]]:
+        """The text of the pieces of a video's sound, which parts gave none ("0:50-1:40"), and about when each word is said."""
         from homeassistant.components import stt  # noqa: PLC0415
 
         async def hear(data: bytes) -> str | None:
@@ -608,15 +616,16 @@ class RecipeProcessor:
                 return None
             return result.text if result.result == stt.SpeechResultState.SUCCESS else None
 
-        texts, gaps = [], []
-        for start, end, data in pieces:
+        texts, gaps, times = [], [], []
+        for start, end, data, levels in pieces:
             text = (await hear(data) or (await hear(data) if len(pieces) > 1 else None) or "").strip()
             if text:
                 texts.append(text)
+                times += moments.word_times(text, start, end, levels)
             elif end - start >= GAP_SECONDS:  # a shorter end is the outro
                 gaps.append(f"{int(start) // 60}:{int(start) % 60:02}-{int(end) // 60}:{int(end) % 60:02}")
         # nothing at all is a video without speech, not one with a part missing
-        return (" ".join(texts), gaps) if texts else (None, [])
+        return (" ".join(texts), gaps, times) if texts else (None, [], [])
 
     async def _notify(self, recipe_id: str, failed: bool = False) -> None:
         service = (self.options.get(CONF_NOTIFY_SERVICE) or "").strip()

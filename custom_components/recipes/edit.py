@@ -144,6 +144,22 @@ def clean_uses(value: Any) -> list[dict[str, Any]]:
     return uses[:30]
 
 
+def clean_clip(value: Any) -> dict[str, float] | None:
+    """The part of the video that shows a step ({"start", "end"} in seconds), or None."""
+    if not isinstance(value, dict):
+        return None
+    start, end = value.get("start"), value.get("end")
+    if any(isinstance(v, bool) or not isinstance(v, int | float) for v in (start, end)) or not 0 <= start < end < 1_000_000:
+        return None
+    return {"start": start, "end": end}
+
+
+def own_clips(steps: list[dict[str, Any]], current: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The steps, with only clips this recipe already has: a step from another recipe is about another video."""
+    known = [step["clip"] for step in current if step.get("clip")]
+    return [{k: v for k, v in step.items() if k != "clip" or v in known} for step in steps]
+
+
 def clean_steps(value: Any) -> list[dict[str, Any]]:
     """Steps. Without "timers" the timers come from the text.
 
@@ -168,6 +184,8 @@ def clean_steps(value: Any) -> list[dict[str, Any]]:
             step["alt"] = True
         if uses := clean_uses(raw.get("uses")):
             step["uses"] = uses
+        if clip := clean_clip(raw.get("clip")):
+            step["clip"] = clip
         steps.append(step)
     return steps
 
@@ -217,6 +235,8 @@ def snapshot(recipe: dict[str, Any]) -> dict[str, Any]:
 
 def mark_edit(recipe: dict[str, Any], changes: dict[str, Any], now: str) -> dict[str, Any]:
     """Add the version bookkeeping to an edit: the first real change keeps the original."""
+    if "steps" in changes:
+        changes = {**changes, "steps": own_clips(changes["steps"], recipe.get("steps") or [])}
     if all(k not in changes or (changes[k] or None) == (recipe.get(k) or None) for k in CONTENT_KEYS):
         return changes
     out = {**changes, "edited": now}

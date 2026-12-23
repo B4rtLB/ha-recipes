@@ -1,8 +1,9 @@
 """Does a text say how to cook it, or only what goes in? Pure Python (tested in dev/test_parser.py).
 
-A caption can list every amount and leave the method to the video. The pipeline then listens to
-the video as well (`needs_listening`), and when nothing it read says how to cook the dish while the
-recipe has steps, those steps are the AI's own: "Check this" says so (`steps_made_up`).
+A caption can list every amount and leave the method to the video. The recipe then depends on what is
+said (`needs_listening`: a part without speech is worth a warning), and when nothing the pipeline read
+says how to cook the dish while the recipe has steps, those steps are the AI's own: "Check this" says
+so (`steps_made_up`).
 
 It counts different cooking verbs as an instruction writes them ("add", "stir", "voeg", "bak").
 "Chopped" and "gesneden" describe an ingredient and don't count. Not in the list on purpose:
@@ -54,7 +55,7 @@ def explains(*texts: str | None) -> bool:
 
 
 def needs_listening(caption: str | None, note: str | None = None) -> bool:
-    """Is the video's speech needed next to its caption and the user's own text?
+    """Does the recipe depend on the video's speech, next to its caption and the user's own text?
 
     Not when the caption is long, one of the two lists the amounts, and together they explain the cooking.
     """
