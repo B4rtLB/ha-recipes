@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 import hashlib
 import logging
 
@@ -10,17 +11,20 @@ from homeassistant.components import webhook
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.exceptions import ServiceValidationError
 import voluptuous as vol
 
 from homeassistant.helpers import config_validation as cv
 
-from . import check, edit, sources
+from . import check, edit, export, sources
 from .const import CONF_WEBHOOK_ID, DOMAIN, OLD_EXTRACTION_MODE, URL_STATIC
 from .pipeline import RecipeProcessor, async_new_recipe_from_payload
 from .store import RecipeStore
 from .views import FRONTEND, handle_webhook, register_views
 
 _LOGGER = logging.getLogger(__name__)
+
+MAX_GET_IDS = 100
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -154,6 +158,44 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         schema=vol.Schema({
             vol.Optional("limit", default=20): vol.All(int, vol.Range(min=1, max=500)),
             vol.Optional("id"): cv.string,
+        }),
+        supports_response=SupportsResponse.ONLY,
+    )
+
+    async def get(call: ServiceCall) -> ServiceResponse:
+        """The ingredients and steps of chosen recipes, as stored. Read only."""
+        data: RecipesData | None = hass.data.get(DOMAIN)
+        if data is None:
+            raise ServiceValidationError("Recipes is not set up")
+        ids, this_week = call.data.get("id"), call.data["this_week"]
+        if ids and this_week:
+            raise ServiceValidationError("Give either id or this_week: true, not both")
+        if not ids and not this_week:
+            raise ServiceValidationError("Give id (one recipe ID or a list) or this_week: true")
+        if ids and len(ids) > MAX_GET_IDS:
+            raise ServiceValidationError(f"At most {MAX_GET_IDS} recipe IDs at a time, got {len(ids)}")
+        now = datetime.now(UTC)
+        if this_week:
+            recipes, not_found = export.on_this_week(data.store.recipes.values(), now), []
+        else:
+            recipes, not_found = export.by_ids(data.store.recipes, ids)
+        return {
+            "count": len(recipes),
+            "not_found": not_found,
+            "recipes": [
+                export.recipe_data(r, data.store.staples, include_steps=call.data["include_steps"], now=now)
+                for r in recipes
+            ],
+        }
+
+    hass.services.async_register(
+        DOMAIN,
+        "get",
+        get,
+        schema=vol.Schema({
+            vol.Optional("id"): vol.All(cv.ensure_list, [cv.string]),
+            vol.Optional("this_week", default=False): cv.boolean,
+            vol.Optional("include_steps", default=True): cv.boolean,
         }),
         supports_response=SupportsResponse.ONLY,
     )

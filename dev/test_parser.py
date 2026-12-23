@@ -682,6 +682,75 @@ def prep_cases():
     print("get ready first: ok")
 
 
+def export_cases():
+    export = pure_package("export")
+    now = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+    item = lambda **kw: {"qty": None, "qty_max": None, "unit": None, "name": "x", "note": None, "original": None, **kw}
+    steps = [
+        {"text": "Fry.", "timers": [{"seconds": 60, "label": None}], "tip": "Hot pan", "label": "Pan",
+         "uses": [{"as": "tofu", "group": None, "name": "tofu"}], "manual_timers": True, "new_field": 1},
+        {"text": "Bake.", "timers": [], "label": "Oven", "alt": True},
+    ]
+    private = {key: "PRIVATE" for key in ("shared", "input_text", "page_text", "page_body", "page_jsonld", "page_image",
+                                          "upload", "folder", "my_notes", "pipeline_notes", "error", "something_new")}
+    recipe = {
+        "id": "a1", "title": "Tofu", "status": "ready", "updated": "2026-12-09T10:00:00+00:00", "servings": 4,
+        "servings_text": None, "total_min": 30, "tags": ["Main"], "week_added": "2026-12-09T12:00:00+00:00",
+        "source": {"url": "https://example.com/tofu", "platform": "web", "author": "PRIVATE"},
+        "media": {"image": "PRIVATE"}, "versions": {"original": "PRIVATE"},
+        "ingredient_groups": [
+            {"name": None, "items": [
+                item(qty=200, unit="g", name="tofu", note="cubed", original="7 oz", source_line="PRIVATE"),
+                item(qty=0.3333333333, qty_max=1.5, unit="tsp", name="chili flakes")]},
+            {"name": "Sauce", "items": [item(name="salt"), item(qty=1, name="pepper"), {"name": "sesame oil"}]},
+        ],
+        "steps": steps, "prep": [{"text": "Cut.", "uses": [{"as": "tofu", "group": None, "name": "tofu"}], "x": "PRIVATE"}],
+        **private,
+    }
+    before = json.dumps(recipe)
+    got = export.recipe_data(recipe, ["salt", "pepper"], now=now)
+    yield "get: the whole mapping", got, {
+        "id": "a1", "title": "Tofu", "status": "ready", "updated": "2026-12-09T10:00:00+00:00", "servings": 4,
+        "servings_text": None, "total_min": 30, "tags": ["Main"], "source_url": "https://example.com/tofu",
+        "week_until": "2026-12-16T12:00:00+00:00", "check": ["No amount for sesame oil"],
+        "ingredient_groups": [
+            {"name": None, "items": [
+                item(qty=200, unit="g", name="tofu", note="cubed", original="7 oz", staple=False),
+                item(qty=0.3333333333, qty_max=1.5, unit="tsp", name="chili flakes", staple=False)]},
+            {"name": "Sauce", "items": [
+                item(name="salt", staple=True), item(qty=1, name="pepper", staple=False), item(name="sesame oil", staple=False)]},
+        ],
+        "steps": [{k: v for k, v in steps[0].items() if k not in ("manual_timers", "new_field")}, steps[1]],
+        "prep": [{"text": "Cut.", "uses": [{"as": "tofu", "group": None, "name": "tofu"}]}],
+    }
+    yield "get: nothing private", "PRIVATE" in json.dumps(got), False
+    yield "get: without steps", export.recipe_data(recipe, ["salt", "pepper"], include_steps=False, now=now), \
+        {k: v for k, v in got.items() if k not in ("steps", "prep")}
+
+    # change everything that can be changed in the answer: the recipe stays as it was
+    def spoil(value):
+        for child in list(value.values() if isinstance(value, dict) else value):
+            if isinstance(child, (dict, list)):
+                spoil(child)
+        value.clear()
+
+    spoil(export.recipe_data(recipe, ["salt", "pepper"], now=now))
+    yield "get: only copies", json.dumps(recipe), before
+
+    yield "get: an old or unread recipe", export.recipe_data({"id": "b2", "status": "queued"}, []), {
+        "id": "b2", "title": None, "status": "queued", "updated": None, "servings": None, "servings_text": None,
+        "total_min": None, "tags": [], "source_url": None, "week_until": None, "check": [],
+        "ingredient_groups": [], "steps": [], "prep": [],
+    }
+    store = {rid: {"id": rid} for rid in ("a", "b", "c")}
+    yield "get: order, doubles, unknown", export.by_ids(store, ["c", "zz", "a", "c", "zz", "yy"]), \
+        ([{"id": "c"}, {"id": "a"}], ["zz", "yy"])
+    week = [{"id": "late", "week_added": "2026-12-09T12:00:00+00:00"}, {"id": "off"},
+            {"id": "gone", "week_added": "2026-12-03T12:00:00+00:00"}, {"id": "soon", "week_added": "2026-12-04T12:00:00+00:00"}]
+    yield "get: this week, soonest first", [r["id"] for r in export.on_this_week(week, now)], ["soon", "late"]
+    yield "get: nothing this week", export.on_this_week([{"id": "off"}], now), []
+
+
 def main():
     update = "--update" in sys.argv
     failed = total = 0
@@ -703,7 +772,7 @@ def main():
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     prep_cases()
     for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *method_cases(), *sound_cases(), *collection_cases(),
-                            *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases()]:
+                            *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases(), *export_cases()]:
         total += 1
         if got != want:
             failed += 1

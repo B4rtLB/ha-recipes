@@ -290,6 +290,36 @@ ok(week("yes")[0] == 400 and req("PATCH", "/api/recipes/nope", {"this_week": Tru
 s, r, _ = req("PATCH", url, {"this_week": False, "favorite": True}); ok(s == 200 and r["week_until"] is None and r["favorite"], "together with another change")
 ok(req("GET", url)[1]["title"] == before["title"], "the recipe itself is untouched")
 
+# recipes.get: the stored ingredients and steps for the MCP connector, read only
+get = lambda **body: req("POST", "/api/services/recipes/get?return_response", body)
+time.sleep(1.5)  # earlier changes are written by now
+store_file = CONFIG / ".storage" / "recipes.recipes"
+store_was = (store_file.stat().st_mtime_ns, store_file.read_bytes())
+full = req("GET", url)[1]
+s, r, _ = get(id=e["id"]); r = r["service_response"] if s == 200 else r
+ok(s == 200 and r["count"] == 1 and r["not_found"] == [], f"get one recipe {s} {r if s != 200 else ''}")
+one = r["recipes"][0]
+ok(sorted(one) == sorted(["id", "title", "status", "updated", "servings", "servings_text", "total_min", "tags", "source_url",
+                          "week_until", "check", "ingredient_groups", "steps", "prep"]), f"get: only the listed fields {sorted(one)}")
+ok(all(one[k] == full.get(k) for k in ("id", "title", "status", "updated", "servings", "total_min", "tags", "check", "week_until")), "get: same as the app")
+ok([{k: v for k, v in i.items() if k != "staple"} for g in one["ingredient_groups"] for i in g["items"]] == [i for g in full["ingredient_groups"] for i in g["items"]]
+   and {i["name"] for g in one["ingredient_groups"] for i in g["items"] if i["staple"]} == set(full["staple_names"]), "get: amounts as stored, staples marked")
+ok([x["text"] for x in one["steps"]] == [x["text"] for x in full["steps"]] and one["steps"], "get: steps")
+s, r, _ = get(id=[e["id"], "nope", a["id"], e["id"], "nope"], include_steps=False); r = r["service_response"]
+ok([x["id"] for x in r["recipes"]] == [e["id"], a["id"]] and r["count"] == 2 and r["not_found"] == ["nope"], f"get: order kept, doubles dropped, unknown listed {r['not_found']}")
+ok(all("steps" not in x and "prep" not in x and x["ingredient_groups"] for x in r["recipes"]), "get: without steps")
+ok(HOOK not in json.dumps(r) and "authSig" not in json.dumps(r), "get: no webhook or signed links")
+s, r, _ = get(this_week=True); ok(s == 200 and r["service_response"] == {"count": 0, "not_found": [], "recipes": []}, f"get: empty This week {s} {r}")
+bad = [get(), get(this_week=False), get(id=[]), get(id=e["id"], this_week=True), get(id=["x"] * 101)]
+ok(all(x[0] >= 400 for x in bad), f"get: bad selectors refused {[(x[0], x[1]) for x in bad]}")
+ok(req("POST", "/api/services/recipes/get", {"id": e["id"]})[0] == 400, "get: only with a response")
+time.sleep(1.5)
+ok((store_file.stat().st_mtime_ns, store_file.read_bytes()) == store_was, "get: nothing saved or changed")
+added = week(True)[1]
+s, r, _ = get(this_week=True); r = r["service_response"]
+ok(r["count"] == 1 and r["recipes"][0]["id"] == e["id"] and r["recipes"][0]["week_until"] == added["week_until"], f"get: This week {r['count']}")
+week(False)
+
 # cooked log: once per day, undo, shared through the list, not an edit
 from datetime import date
 log = lambda body: req("PATCH", url, body)

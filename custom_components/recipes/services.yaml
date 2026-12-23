@@ -23,6 +23,23 @@ status:
       required: false
       selector:
         text:
+get:
+  fields:
+    id:
+      required: false
+      selector:
+        text:
+          multiple: true
+    this_week:
+      required: false
+      default: false
+      selector:
+        boolean:
+    include_steps:
+      required: false
+      default: true
+      selector:
+        boolean:
 delete:
   fields:
     id:

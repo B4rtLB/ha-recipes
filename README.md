@@ -53,7 +53,7 @@ All endpoints need a Home Assistant token, except the webhook and the app shell.
 | GET, POST | `/api/recipes/{id}/debug`, `…/debug/rerun`, `…/debug/apply` | developer view (admin) |
 | POST | `/api/webhook/{webhook_id}` | share-sheet endpoint (JSON, form, or a raw image or PDF body) |
 
-Services: `recipes.add` (`url`), `recipes.status`, `recipes.retry`, `recipes.delete`, `recipes.set_tags`, `recipes.amount_log` (where the parser and the AI read an amount differently).
+Services: `recipes.add` (`url`), `recipes.status`, `recipes.get` (`id` or `this_week`: the ingredients and steps as stored, read-only), `recipes.retry`, `recipes.delete`, `recipes.set_tags`, `recipes.amount_log` (where the parser and the AI read an amount differently).
 
 Recipes are stored in Home Assistant's own storage; media lives in `/media/recipes/<title>-<id>/`, outside the config folder, so it doesn't bloat config backups.
 

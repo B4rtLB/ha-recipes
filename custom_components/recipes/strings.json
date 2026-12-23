@@ -63,6 +63,24 @@
         }
       }
     },
+    "get": {
+      "name": "Get recipes",
+      "description": "Return the ingredients and steps of recipes as they are stored. Changes nothing. Give either recipe IDs or This week.",
+      "fields": {
+        "id": {
+          "name": "Recipe ID",
+          "description": "One recipe ID or a list of at most 100."
+        },
+        "this_week": {
+          "name": "This week",
+          "description": "Every recipe now on the This week list."
+        },
+        "include_steps": {
+          "name": "Include steps",
+          "description": "Turn off to leave out the steps and what to get ready first."
+        }
+      }
+    },
     "delete": {
       "name": "Delete recipe",
       "description": "Delete a recipe and its media.",
