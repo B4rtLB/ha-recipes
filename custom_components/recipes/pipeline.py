@@ -36,7 +36,7 @@ from .const import (
     STATUS_QUEUED,
     STATUS_READY,
 )
-from .store import RecipeStore, normalize_url, utcnow_iso
+from .store import RecipeStore, utcnow_iso
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -308,7 +308,7 @@ class RecipeProcessor:
                 await self._save_remote_image(web.image_url, folder, media, referer=url)
 
         if url and recipe.get("input_text") and platform in ("web",) and not media.get("image"):
-            # Imported note with a web link: grab the page photo if we have none.
+            # Text shared together with a web link: grab the page photo if we have none.
             try:
                 web = await sources.fetch_web(self.session, url)
                 if web.image_url:
@@ -794,4 +794,4 @@ async def save_upload(
     return name
 
 
-__all__ = ["RecipeProcessor", "async_new_recipe_from_payload", "normalize_url", "read_payload", "save_upload"]
+__all__ = ["RecipeProcessor", "async_new_recipe_from_payload", "read_payload", "save_upload"]

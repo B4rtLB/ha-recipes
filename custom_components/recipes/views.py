@@ -272,7 +272,6 @@ class RecipesListView(HomeAssistantView):
             "collections": _data(hass).store.collections,
             # the filter chips: groups in chip order (the app adds its own "Video" chip)
             "tag_groups": list(TAG_GROUPS.items()),
-            "version": VERSION,
             # the app learns this here, so it needs no /settings call at start
             "is_admin": request["hass_user"].is_admin,
         })

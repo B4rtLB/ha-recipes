@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import logging
-from pathlib import Path
 
 from homeassistant.components import webhook
 from homeassistant.components.http import StaticPathConfig
@@ -199,5 +198,3 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await data.processor.stop()
     return True
 
-
-__all__ = ["RecipesData", "Path"]

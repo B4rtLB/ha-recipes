@@ -150,14 +150,7 @@ def language_name(language: str) -> str:
 
 def build_prompt(source: str, language: str, extra: str | None = None) -> str:
     """Build the extraction prompt. ``extra`` is an optional instruction for an experiment."""
-    tags = "\n".join(f"  {group}: {' '.join(values)}" for group, values in TAG_GROUPS.items())
-    prompt = PROMPT.format(language_rule=language_rule(language), tags=tags, source=source)
-    if extra and extra.strip():
-        prompt += (
-            "\n\nEXTRA INSTRUCTION (it overrides the rules above where they conflict, "
-            "but never invent ingredients or steps):\n" + extra.strip()
-        )
-    return prompt
+    return _with_extra(PROMPT.format(language_rule=language_rule(language), tags=_tag_lines(), source=source), extra)
 
 
 LEAN_PROMPT = """Extract ONE recipe from the source below. Answer with a single JSON object and nothing else.
@@ -366,11 +359,6 @@ def parse_json(text: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError("Model did not return a JSON object")
     return data
-
-
-def find_durations(text: str) -> list[int]:
-    """Find durations (seconds) mentioned in a step; fallback when the AI gives none."""
-    return parser.find_durations(text)
 
 
 def _num(value: Any) -> float | None:

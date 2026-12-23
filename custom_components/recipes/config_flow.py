@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import secrets
 from typing import Any
 
 import voluptuous as vol
@@ -110,5 +109,3 @@ class RecipesOptionsFlow(OptionsFlow):
             description_placeholders={"webhook": f"/api/webhook/{self.config_entry.data[CONF_WEBHOOK_ID]}"},
         )
 
-
-__all__ = ["secrets"]
