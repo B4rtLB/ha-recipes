@@ -1,7 +1,7 @@
 # How the Recipes app works
 
 An overview of the whole app, written for Bart. It follows the code as it is at commit `44f241d`
-(December 2026). File names are links into the repo; `CLAUDE.md` has the finer details and the
+(December 2026). File names are links into the repo; `CLAUDE.md` and `dev/notes/` have the finer details and the
 design rules.
 
 The app has three parts:

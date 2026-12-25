@@ -63,4 +63,4 @@ Recipes are stored in Home Assistant's own storage; media lives in `/media/recip
 
 ## Development
 
-A local test Home Assistant with a fake AI, end-to-end and UI tests, and golden parser tests: see `dev/` and `CLAUDE.md`.
+A local test Home Assistant with a fake AI, end-to-end and UI tests, and golden parser tests: see `dev/` and `CLAUDE.md` (details in `dev/notes/`).
