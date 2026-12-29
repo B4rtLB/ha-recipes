@@ -25,3 +25,15 @@ Bart wants these, but not now. Don't start on one until Bart asks. Remove an ide
 - "Merge with…" on a recipe: choose the other one, and which text, video and photos to keep.
 
 **To decide with Bart:** which source wins when amounts differ; what happens to the second recipe, and to its rating, tips, cooked log and collections; how to undo it. When the video comes along, the step times have to be made again from its transcript.
+
+## See which functions are used, to simplify the app (noted Dec 2026)
+
+**Wish:** the app has a lot of functions by now. Keep track of what Bart does in it, so that unused functions can go, the most used ones get better, and the app becomes as intuitive as possible.
+
+**What is there:** nothing counts use. Some traces are stored already: cooked dates, ratings, collections, This week, saved Albert Heijn matches.
+
+**Direction, nothing chosen:** count per function (a button, gesture or screen) how often and when it was last used, kept in Home Assistant, with an overview in the developer view. Counts per day are enough to decide; no search texts or typed text. Nothing leaves Home Assistant.
+
+**To decide with Bart:** only Bart's own use or the whole household; per device or together (the kitchen screen is used differently from the phone); how long to measure (some functions are rare but wanted, such as restoring a version or Share as PDF).
+
+**Good to know:** it only learns from the day it is live, so building the counting early helps, also to see whether merging recipes gets used. Counts show what is used, not why something isn't: it may be hard to find. Bart decides what goes; nothing is hidden or removed automatically.
