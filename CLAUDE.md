@@ -17,6 +17,7 @@ This file has what every session needs. The details, with the reasons and what B
 | Library: search, filters, playlists, This week, collections, Shuffle | `dev/notes/library.md` (and `app.md`) |
 | Shopping sheet, pantry staples, Albert Heijn | `dev/notes/shopping.md` (and `app.md`) |
 | What a file does exactly | `dev/notes/files.md` |
+| Something new: Bart's ideas for later (don't start on them unasked) | `dev/notes/ideas.md` |
 
 Keep it this way: a new rule or decision goes in the notes file, in the same commit as the code. Only what every session must know goes here.
 
