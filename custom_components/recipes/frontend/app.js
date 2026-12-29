@@ -125,6 +125,13 @@ const Auth = {
   },
 };
 
+// Which functions are used: usage.js counts, usage.py has the names. Without it the app just goes on.
+const Usage = window.UsageCounter?.({
+  wide: () => LANDSCAPE.matches,
+  day: () => today(),
+  token: () => (Auth.tokens && Date.now() < Auth.tokens.exp - 5000 ? Auth.tokens.access : null),
+}) || { count() {}, async send() {}, start() {} };
+
 async function api(path, opts = {}) {
   const token = await Auth.access();
   const headers = { Authorization: "Bearer " + token, ...(opts.headers || {}) };
@@ -223,6 +230,7 @@ const state = {
   tab: "all",
   search: "",
   searching: false,
+  searchUsed: new Set(), // counted once each time the search is opened
   current: null,
   ingsDone: new Set(), // crossed-off ingredients and steps, only while this recipe is open
   stepsDone: new Set(),
@@ -333,7 +341,10 @@ async function render() {
   const open = $(".playlist");
   if (open && open.dataset.pl !== r.id) state.listY[open.dataset.pl] = window.scrollY;
   if (r.name !== "detail") state.shuffle = null; // leaving the recipe page ends a shuffle session
-  if (r.name === "detail") return renderDetail(r.id);
+  if (r.name === "detail") {
+    if (!state.shuffle) Usage.count("recipe.open");
+    return renderDetail(r.id);
+  }
   const draw = r.name === "playlist" ? renderPlaylist : renderLibrary;
   if (!state.recipes) return draw(true);
   // Show the list we have at once; waiting for the server here left the closed recipe on screen.
@@ -365,6 +376,10 @@ function setTagGroups(groups) {
   TAG_GROUPS = groups.map(([name, tags], i) => [name, i === groups.length - 1 ? [...tags, "Video"] : tags]);
 }
 const groupOf = (tag) => (TAG_GROUPS.find(([, tags]) => tags.includes(tag)) || ["Other"])[0];
+// what a filter chip, a playlist and a card count as (usage.py)
+const FILTER_USE = { Course: "library.filter-course", Protein: "library.filter-protein", Cuisine: "library.filter-cuisine", Extra: "library.filter-extra" };
+const PLAYLIST_USE = { week: "playlist.week", untried: "playlist.untried", awhile: "playlist.awhile", own: "playlist.own" };
+const cardUse = () => (route().name === "playlist" ? "playlist.open-recipe" : searchTerms().length ? "search.open-recipe" : "library.open-recipe");
 const tagLabel = (t) => ({ MiddleEastern: "Middle Eastern", MealPrep: "Meal Prep" })[t] || t;
 
 function setOnlyFilter(tag) {
@@ -424,7 +439,7 @@ function cardHTML(r, line) {
   const art = r.image_url ? lazyImg(r.image_url, r.title) : genArt(r.title || (busy ? "" : "Recipe"));
   const badge = r.has_video && !busy ? `<span class="badge glass">${I.play}</span>` : "";
   const flag = r.check?.length ? `<span class="flag glass dense">Check this</span>` : "";
-  return `<a class="card" href="#/r/${r.id}">
+  return `<a data-use="${cardUse()}" class="card" href="#/r/${r.id}">
     <div class="art ${busy ? "busy" : ""}">${art}${badge}${flag}${state_}</div>
     <div class="card-title">${esc(r.title || (busy ? "Saving recipe…" : "Untitled"))}</div>
     <div class="card-sub">${esc(sub || (busy ? "Processing" : ""))}</div>
@@ -439,12 +454,12 @@ function chipsHTML() {
     if (r.has_video) present.add("Video");
   }
   for (const t of [...state.filters]) if (!present.has(t)) state.filters.delete(t);
-  let html = `<button class="chip glass press" data-chip="" aria-pressed="${state.filters.size === 0}">All</button>`;
+  let html = `<button data-use="library.filter-all" class="chip glass press" data-chip="" aria-pressed="${state.filters.size === 0}">All</button>`;
   for (const [, tags] of TAG_GROUPS) {
     const shown = tags.filter((t) => present.has(t));
     if (!shown.length) continue;
     html += `<span class="chip-sep" aria-hidden="true"></span>`;
-    html += shown.map((t) => `<button class="chip glass press" data-chip="${esc(t)}" aria-pressed="${state.filters.has(t)}">${esc(tagLabel(t))}</button>`).join("");
+    html += shown.map((t) => `<button data-use="${FILTER_USE[groupOf(t)] || FILTER_USE.Extra}" class="chip glass press" data-chip="${esc(t)}" aria-pressed="${state.filters.has(t)}">${esc(tagLabel(t))}</button>`).join("");
   }
   return html;
 }
@@ -471,8 +486,8 @@ async function renderLibrary(fetch_ = true, enter = fetch_) {
     <div class="scroll-edge" id="edge"></div>
     <div class="lib-top" id="libtop">
       <div class="compact">${title}</div>
-      <button class="icon-btn glass press accent" data-act="add" aria-label="Add recipe">${I.plus}</button>
-      <button class="icon-btn glass press" data-act="settings" aria-label="Settings">${I.more}</button>
+      <button data-use="library.add" class="icon-btn glass press accent" data-act="add" aria-label="Add recipe">${I.plus}</button>
+      <button data-use="library.settings" class="icon-btn glass press" data-act="settings" aria-label="Settings">${I.more}</button>
     </div>
     <div class="lib-top-space"></div>
     <h1 class="large-title" id="ltitle">${title}</h1>
@@ -572,9 +587,9 @@ async function renderPlaylist(fetch_ = true, enter = fetch_) {
   app.innerHTML = `<main class="playlist ${pl.id} ${enter ? "page" : ""}" data-pl="${pl.id}">
     <div class="scroll-edge" id="edge"></div>
     <div class="lib-top" id="libtop">
-      <button class="icon-btn glass press" data-act="back" aria-label="Back">${I.back}</button>
+      <button data-use="playlist.back" class="icon-btn glass press" data-act="back" aria-label="Back">${I.back}</button>
       <div class="compact">${esc(pl.title)}</div>
-      ${pl.own ? `<button class="icon-btn glass press coll-more" data-act="coll-more" aria-label="Rename or delete">${I.more}</button>` : ""}
+      ${pl.own ? `<button data-use="collection.menu" class="icon-btn glass press coll-more" data-act="coll-more" aria-label="Rename or delete">${I.more}</button>` : ""}
     </div>
     <div class="lib-top-space"></div>
     <h1 class="large-title" id="ltitle">${esc(pl.title)}</h1>
@@ -599,7 +614,7 @@ const collectionsOf = (r) => (state.collections || r.all_collections || []).filt
 // Under the title of a recipe: the collections it is in, or the way to add it to one.
 function collectHTML(r) {
   const names = collectionsOf(r).map((c) => c.name);
-  return `<button class="collect-chip glass press ${names.length ? "in" : ""}" data-act="collect">${names.length ? I.folder : I.folderAdd}<span>${esc(names.join(" · ") || "Add to collection")}</span></button>`;
+  return `<button data-use="collection.open" class="collect-chip glass press ${names.length ? "in" : ""}" data-act="collect">${names.length ? I.folder : I.folderAdd}<span>${esc(names.join(" · ") || "Add to collection")}</span></button>`;
 }
 const bindCollect = (r) => $('[data-act="collect"]')?.addEventListener("click", () => openCollectSheet(r));
 
@@ -618,7 +633,7 @@ function openCollectSheet(r) {
     <p class="hint" id="coll-hint">Group recipes your way, for example Guests or Meal prep.</p>
     <div class="menu colls" id="colls"></div>
     <div class="new-coll"><input class="field" id="coll-new" placeholder="New collection" maxlength="40" enterkeyhint="done" autocomplete="off">
-      <button class="btn primary press" id="coll-add">Add</button></div>`,
+      <button data-use="?collection.new" class="btn primary press" id="coll-add">Add</button></div>`,
   (sh) => {
     let busy = false, touched = false;
     const draw = () => {
@@ -626,7 +641,7 @@ function openCollectSheet(r) {
       $("#coll-hint", sh).hidden = !!all.length;
       $("#colls", sh).innerHTML = all.map((c) => {
         const on = !!r.collections?.includes(c.id);
-        return `<button data-c="${c.id}" aria-pressed="${on}">${I.folder}<span>${esc(c.name)}</span>${I.check}</button>`;
+        return `<button data-use="collection.tick" data-c="${c.id}" aria-pressed="${on}">${I.folder}<span>${esc(c.name)}</span>${I.check}</button>`;
       }).join("");
     };
     // another device may have changed things since the page was opened
@@ -656,6 +671,7 @@ function openCollectSheet(r) {
         state.collections = res.collections;
         input.value = "";
         input.blur();
+        Usage.count("collection.new");
         await member(res.id, true); // made from a recipe: it goes in
       });
     };
@@ -676,14 +692,15 @@ function openCollectionSheet(cid) {
   const c = (state.collections || []).find((x) => x.id === cid);
   if (!c) return;
   openSheet(`<div class="menu">
-      <button data-m="rename">${I.pen}Rename</button>
-      <button data-m="delete" class="danger">${I.trash}Delete collection</button>
+      <button data-use="?collection.rename" data-m="rename">${I.pen}Rename</button>
+      <button data-use="?collection.delete" data-m="delete" class="danger">${I.trash}Delete collection</button>
     </div>`,
   (sh, close) => {
     $('[data-m="rename"]', sh).onclick = () => { close(); openRenameSheet(c); };
     $('[data-m="delete"]', sh).onclick = async () => {
       close();
       if (!window.confirm(`Delete “${c.name}”? The recipes stay.`)) return;
+      Usage.count("collection.delete");
       try { state.collections = (await api("/collections/" + cid, { method: "DELETE" })).collections; }
       catch (err) { return toast(err.message); }
       for (const r of state.recipes || []) r.collections = (r.collections || []).filter((x) => x !== cid);
@@ -695,11 +712,12 @@ function openCollectionSheet(cid) {
 function openRenameSheet(c) {
   openSheet(`<h3>Rename Collection</h3>
     <input class="field" id="coll-name" value="${esc(c.name)}" maxlength="40" enterkeyhint="done" autocomplete="off">
-    <div class="actions"><button class="btn primary press" id="coll-save">Save</button></div>`,
+    <div class="actions"><button data-use="?collection.rename" class="btn primary press" id="coll-save">Save</button></div>`,
   (sh, close) => {
     const save = async () => {
       try { state.collections = (await api("/collections/" + c.id, { method: "PATCH", body: { name: $("#coll-name", sh).value } })).collections; }
       catch (err) { return toast(err.message); }
+      Usage.count("collection.rename");
       close();
       redrawList();
     };
@@ -739,7 +757,7 @@ function shufflePool() {
 
 function tileHTML(pl) {
   const n = pl.recipes().length, sub = n ? count(n, "recipe") : pl.none;
-  return `<button class="pl-card" role="listitem" data-pl="${pl.id}" aria-label="${esc(pl.title)}, ${esc(sub)}">
+  return `<button data-use="${PLAYLIST_USE[pl.id] || PLAYLIST_USE.own}" class="pl-card" role="listitem" data-pl="${pl.id}" aria-label="${esc(pl.title)}, ${esc(sub)}">
       <div class="art pl-art ${pl.own ? `pl-own" style="--h:${hash(pl.id) % 360}` : `pl-${pl.id}`}">${pl.icon}</div>
       <div class="card-title">${esc(pl.title)}</div><div class="card-sub">${esc(sub)}</div></button>`;
 }
@@ -751,7 +769,7 @@ function playlistsHTML() {
   const sub = `${n} ${word}${n === 1 ? "" : "s"}${state.filters.size && visibleRecipes().some((r) => r.status === "ready") ? " · filtered" : ""}`;
   return `<div class="section-head"><h2>Playlists</h2></div>
   <div class="pl-row" role="list">
-    <button class="pl-card" role="listitem" data-pl="shuffle" aria-label="Shuffle, ${esc(sub)}">
+    <button data-use="?playlist.shuffle" class="pl-card" role="listitem" data-pl="shuffle" aria-label="Shuffle, ${esc(sub)}">
       <div class="art pl-art pl-shuffle">${I.shuffle}</div>
       <div class="card-title">Shuffle</div><div class="card-sub">${esc(sub)}</div></button>
     ${playlists().map(tileHTML).join("")}
@@ -790,6 +808,7 @@ function newShuffle() {
 
 function startShuffle() {
   if (!newShuffle()) { toast("Nothing to shuffle yet"); return; }
+  Usage.count("playlist.shuffle");
   location.hash = "#/r/" + state.shuffle.hist[0];
 }
 
@@ -853,6 +872,7 @@ async function shuffleGo(dir) {
   const from = sh.pos;
   sh.pos = pos;
   if (!(await showShuffle(dir, request))) { sh.pos = from; swipeReset(det); }
+  else Usage.count(dir > 0 ? "shuffle.next" : "shuffle.back");
   sh.busy = false;
 }
 
@@ -879,7 +899,7 @@ function dropFromShuffle(id) {
 function undoBar() {
   let bar = $("#undo");
   if (!bar) {
-    document.body.insertAdjacentHTML("beforeend", `<div class="undo glass dense hidden" id="undo"><span></span><button class="press">Undo</button></div>`);
+    document.body.insertAdjacentHTML("beforeend", `<div class="undo glass dense hidden" id="undo"><span></span><button data-use="shuffle.undo" class="press">Undo</button></div>`);
     bar = $("#undo");
     $("button", bar).onclick = undoDelete;
   }
@@ -891,6 +911,7 @@ async function deleteShuffled() {
   if (!sh || sh.busy || !det) return;
   const id = det.dataset.id, index = (state.recipes || []).findIndex((r) => r.id === id);
   if (index < 0) return;
+  Usage.count("shuffle.delete");
   commitDelete(); // the one before is final now
   const item = state.recipes[index];
   pendingDelete = { item, index, pos: sh.pos, inPool: sh.pool.includes(id), timer: setTimeout(commitDelete, UNDO_MS) };
@@ -1014,14 +1035,14 @@ function emptyHTML() {
 function tabbarHTML() {
   if (state.searching) {
     return `<nav class="tabbar"><label class="searchbar glass">${I.search}<input id="q" type="search" placeholder="Recipes, ingredients, tags" value="${esc(state.search)}" autocomplete="off" enterkeyhint="search"></label>
-      <button class="search-btn glass press" data-act="close-search" aria-label="Close search">${I.plus.replace("<path", '<path transform="rotate(45 12 12)"')}</button></nav>`;
+      <button data-use="search.close" class="search-btn glass press" data-act="close-search" aria-label="Close search">${I.plus.replace("<path", '<path transform="rotate(45 12 12)"')}</button></nav>`;
   }
   return `<nav class="tabbar">
     <div class="tabs glass" role="tablist">
-      <button class="tab press" role="tab" data-tab="all" aria-selected="${state.tab === "all"}">${I.book}Library</button>
-      <button class="tab press" role="tab" data-tab="fav" aria-selected="${state.tab === "fav"}">${I.star}Favourites</button>
+      <button data-use="library.all" class="tab press" role="tab" data-tab="all" aria-selected="${state.tab === "all"}">${I.book}Library</button>
+      <button data-use="library.favourites" class="tab press" role="tab" data-tab="fav" aria-selected="${state.tab === "fav"}">${I.star}Favourites</button>
     </div>
-    <button class="search-btn glass press" data-act="search" aria-label="Search">${I.search}</button>
+    <button data-use="search.open" class="search-btn glass press" data-act="search" aria-label="Search">${I.search}</button>
   </nav>`;
 }
 
@@ -1059,12 +1080,14 @@ function bindLibrary() {
   $('[data-act="add"]').onclick = openAddSheet;
   $('[data-act="settings"]').onclick = openSettingsSheet;
   const s = $('[data-act="search"]');
-  if (s) s.onclick = () => { state.searching = true; renderLibrary(false); setTimeout(() => $("#q")?.focus(), 30); };
+  if (s) s.onclick = () => { state.searching = true; state.searchUsed.clear(); renderLibrary(false); setTimeout(() => $("#q")?.focus(), 30); };
   const c = $('[data-act="close-search"]');
   if (c) c.onclick = () => { state.searching = false; state.search = ""; renderLibrary(false); };
   const q = $("#q");
   if (q) q.oninput = () => {
     state.search = q.value;
+    const terms = searchTerms().length;
+    for (const [name, on] of [["search.type", terms > 0], ["search.several", terms > 1]]) if (on && !state.searchUsed.has(name)) { state.searchUsed.add(name); Usage.count(name); }
     const grid = $(".grid");
     const list = visibleRecipes();
     if (grid && list.length) grid.innerHTML = gridHTML(list);
@@ -1075,8 +1098,8 @@ function bindLibrary() {
 function errorSplash(err) {
   return `<div class="splash"><div><img src="/recipes/static/icons/icon-180.png" alt="">
     <h3>Can't reach Home Assistant</h3><p>${esc(err.message || err)}</p>
-    <button class="btn plain press" onclick="location.reload()">Try again</button>
-    ${route().name === "detail" ? `<button class="btn plain press" onclick="location.hash='#/'">Back to recipes</button>` : ""}</div></div>`;
+    <button data-use="-" class="btn plain press" onclick="location.reload()">Try again</button>
+    ${route().name === "detail" ? `<button data-use="-" class="btn plain press" onclick="location.hash='#/'">Back to recipes</button>` : ""}</div></div>`;
 }
 
 // ------------------------------------------------------------------ detail
@@ -1136,7 +1159,7 @@ function sourceLink(r) {
   let host = "";
   try { host = new URL(url).hostname.replace(/^www\./, ""); } catch { /* ignore */ }
   const label = PLATFORM[src.platform] && src.platform !== "web" ? PLATFORM[src.platform] : host;
-  return `<div class="source-row">${I.link}<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}${who ? " · " + esc(who) : ""}</a></div>`;
+  return `<div class="source-row">${I.link}<a data-use="recipe.source" href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}${who ? " · " + esc(who) : ""}</a></div>`;
 }
 
 function factsHTML(r) {
@@ -1154,7 +1177,7 @@ function factsHTML(r) {
 function ratingHTML(r) {
   const time = state.shuffle && r.total_min ? `<span class="rating-time">${minutesLabel(r.total_min)}</span>` : "";
   return `<div class="rating" role="group" aria-label="Your rating">${[1, 2, 3, 4, 5].map((n) =>
-    `<button class="star press ${n <= (r.rating || 0) ? "on" : ""}" data-star="${n}" aria-label="${n} star${n === 1 ? "" : "s"}" aria-pressed="${n <= (r.rating || 0)}">${n <= (r.rating || 0) ? I.starOn : I.starOff}</button>`).join("")}${time}</div>`;
+    `<button data-use="recipe.rating" class="star press ${n <= (r.rating || 0) ? "on" : ""}" data-star="${n}" aria-label="${n} star${n === 1 ? "" : "s"}" aria-pressed="${n <= (r.rating || 0)}">${n <= (r.rating || 0) ? I.starOn : I.starOff}</button>`).join("")}${time}</div>`;
 }
 
 // Your own photos of the finished dish: a sliding row below the title. The first photo of a recipe
@@ -1163,19 +1186,20 @@ function photosHTML(r) {
   const own = [...(r.image_is_photo && r.image_url ? [{ name: (r.media || {}).image, url: r.image_url }] : []), ...(r.photos || [])];
   if (r.status !== "ready") return "";
   return `<section class="block photos"><div class="block-head"><h2>Photos</h2>
-      <button class="chip glass press" data-act="addphoto">${I.camera}<span>Add photo</span></button></div>
+      <button data-use="?recipe.photo-add" class="chip glass press" data-act="addphoto">${I.camera}<span>Add photo</span></button></div>
     ${own.length ? `<div class="slides" id="slides">${own.map((p) => `<div class="slide"><img src="${esc(p.url)}" alt="" loading="lazy">
-      <button class="icon-btn glass press" data-delphoto="${esc(p.name)}" aria-label="Remove photo">${I.trash}</button></div>`).join("")}</div>
+      <button data-use="?recipe.photo-remove" class="icon-btn glass press" data-delphoto="${esc(p.name)}" aria-label="Remove photo">${I.trash}</button></div>`).join("")}</div>
     ${own.length > 1 ? `<div class="dots" id="dots">${own.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("")}</div>` : ""}`
     : `<div class="photo-empty">Add a photo of how it turned out.</div>`}</section>`;
 }
 
-function pickPhoto(r) {
+function pickPhoto(r, use) {
   const input = document.createElement("input");
   input.type = "file"; input.accept = "image/*";
   input.onchange = async () => {
     const file = input.files && input.files[0];
     if (!file) return;
+    Usage.count(use);
     toast("Adding photo…");
     const form = new FormData();
     form.append("file", file, file.name || "photo.jpg");
@@ -1192,6 +1216,7 @@ function pickPhoto(r) {
 
 async function deletePhoto(r, name) {
   if (!window.confirm("Remove this photo?")) return;
+  Usage.count("recipe.photo-remove");
   try {
     const res = await api("/" + r.id + "/photos/" + encodeURIComponent(name), { method: "DELETE" });
     const item = (state.recipes || []).find((x) => x.id === r.id);
@@ -1214,12 +1239,12 @@ function heroHTML(r) {
       <div class="speed-hint" id="speed" aria-hidden="true"><svg class="back" viewBox="0 0 24 24"><path d="M11.5 6v12L3 12zM21 6v12l-8.5-6z"/></svg><span>2x</span><svg class="fwd" viewBox="0 0 24 24"><path d="M12.5 6v12l8.5-6zM3 6v12l8.5-6z"/></svg></div>
       <div class="video-ui"><div class="scrub" id="scrub"><div class="scrub-track"><div class="scrub-fill" id="fill"></div></div></div>
         ${dur ? `<span class="vid-time" id="vtime">${dur}</span>` : ""}
-        <button class="icon-btn glass press" id="full" aria-label="Full screen">${I.expand}</button>
-        <button class="icon-btn glass press" id="mute" aria-label="Mute">${I.soundOn}</button></div>
+        <button data-use="video.full" class="icon-btn glass press" id="full" aria-label="Full screen">${I.expand}</button>
+        <button data-use="video.mute" class="icon-btn glass press" id="mute" aria-label="Mute">${I.soundOn}</button></div>
     </div>`;
   }
   if (poster) return `<div class="hero ${portrait ? "" : "square"}"><img class="poster" src="${esc(poster)}" alt=""><div class="top-fade"></div><div class="fade"></div></div>`;
-  return `<div class="hero square no-media">${genArt(r.title, true)}<div class="fade"></div>${r.status === "ready" ? `<button class="chip glass press hero-add" data-act="addphoto">${I.camera}<span>Add photo</span></button>` : ""}</div>`;
+  return `<div class="hero square no-media">${genArt(r.title, true)}<div class="fade"></div>${r.status === "ready" ? `<button data-use="?recipe.photo-add" class="chip glass press hero-add" data-act="addphoto">${I.camera}<span>Add photo</span></button>` : ""}</div>`;
 }
 
 // Ticks belong to the line or step itself, not to its position, so they survive editing.
@@ -1328,7 +1353,7 @@ function ingredientsHTML(r, factor) {
     ${g.name ? `<div class="group-name">${esc(g.name)}</div>` : ""}
     <ul class="ingredients">${g.items.map((it) => {
       const key = keys.get(it);
-      return `<li class="ing ${state.ingsDone.has(key) ? "done" : ""}" data-ing="${esc(key)}">
+      return `<li data-use="recipe.ingredient" class="ing ${state.ingsDone.has(key) ? "done" : ""}" data-ing="${esc(key)}">
         <span class="check">${I.check}</span>
         <span class="txt">${ingredientHTML(it, factor, units)}</span></li>`;
     }).join("")}</ul>`).join("");
@@ -1346,10 +1371,10 @@ function openShoppingSheet(r) {
   const rows = [...ingredientRows(r)].map(([it, k], i) => ({ key: String(i), it, text: ingredientText(it, factor, units), on: !state.ingsDone.has(k) && !staples.has(it.name) }));
   openSheet(`<div id="shop-pick"><h3>Shopping List</h3>
     <p class="hint">What you ticked off and your pantry staples are not selected. Staples are set in Settings.</p>
-    <ul class="ingredients" id="shop">${rows.map((x) => `<li class="ing ${x.on ? "done" : ""}" data-k="${x.key}"><span class="check">${I.check}</span><span class="txt" style="text-decoration:none;color:var(--label)">${esc(x.text)}</span></li>`).join("")}</ul>
+    <ul class="ingredients" id="shop">${rows.map((x) => `<li data-use="shop.tick" class="ing ${x.on ? "done" : ""}" data-k="${x.key}"><span class="check">${I.check}</span><span class="txt" style="text-decoration:none;color:var(--label)">${esc(x.text)}</span></li>`).join("")}</ul>
     <p class="hint shop-count" id="shop-count"></p>
-    <div class="actions stack"><button class="btn primary press" id="shop-ah">Choose AH products</button>
-    <button class="btn plain press" id="shop-go">Add to Home Assistant list</button></div></div>
+    <div class="actions stack"><button data-use="shop.ah" class="btn primary press" id="shop-ah">Choose AH products</button>
+    <button data-use="shop.list" class="btn plain press" id="shop-go">Add to Home Assistant list</button></div></div>
     <div id="ah" class="hidden"></div>`,
   (sh, close) => {
     const count = () => {
@@ -1444,7 +1469,7 @@ function openAhProducts(sh, r, rows, factor, units) {
   };
   const firstY = sh.scrollTop;
   const open = () => sh.isConnected && !box.classList.contains("hidden") && box._r === byLine; // not closed, not gone back
-  const head = (title) => `<div class="ah-head"><button class="icon-btn press" data-a="back" aria-label="Back">${I.back}</button><h3>${title}</h3></div>`;
+  const head = (title) => `<div class="ah-head"><button data-use="ah.back" class="icon-btn press" data-a="back" aria-label="Back">${I.back}</button><h3>${title}</h3></div>`;
   const packsOf = (p) => mine.get(p.id) ?? p.packs;
   // an amount "per bowl" counts for every serving
   const lineText = (i) => {
@@ -1468,7 +1493,7 @@ function openAhProducts(sh, r, rows, factor, units) {
       products();
     } catch (err) {
       if (!open()) return;
-      box.innerHTML = `${head("Albert Heijn")}<p class="hint">${esc(err.message)}</p><div class="actions"><button class="btn plain press" data-a="again">Try again</button></div>`;
+      box.innerHTML = `${head("Albert Heijn")}<p class="hint">${esc(err.message)}</p><div class="actions"><button data-use="-" class="btn plain press" data-a="again">Try again</button></div>`;
       $('[data-a="back"]', box).onclick = toFirst;
       $('[data-a="again"]', box).onclick = load;
     }
@@ -1482,22 +1507,22 @@ function openAhProducts(sh, r, rows, factor, units) {
     const row = (p) => {
       const why = [p.unsure ? "is this the right product?" : "", ...(mine.has(p.id) ? [] : p.check)].filter(Boolean);
       return `<li class="ah-item ${p.packs ? "" : "off"}" data-p="${p.id}">
-        <button class="ah-main" data-a="pick" aria-label="Change ${esc(p.name)}">${tile(p.icon, p.picture)}<span class="ah-txt"><b>${esc(p.name)}</b>
+        <button data-use="ah.change" class="ah-main" data-a="pick" aria-label="Change ${esc(p.name)}">${tile(p.icon, p.picture)}<span class="ah-txt"><b>${esc(p.name)}</b>
           <span class="ah-sub">${[p.size, p.price == null ? "no price" : euro(p.price)].filter(Boolean).map(esc).join(" · ")}</span>
           ${p.lines.map((i) => `<span class="ah-for">${esc(lineText(i))}</span>`).join("")}
           ${why.length ? `<span class="ah-check"><b>Check</b> ${esc(why.join(" · "))}</span>` : ""}</span></button>
-        <div class="stepper"><button data-a="less" aria-label="One pack less" ${p.packs ? "" : "disabled"}>${I.minus}</button><span aria-label="Packs">${p.packs}</span><button data-a="more" aria-label="One pack more" ${p.packs < 99 ? "" : "disabled"}>${I.plus}</button></div></li>`;
+        <div class="stepper"><button data-use="ah.packs" data-run data-a="less" aria-label="One pack less" ${p.packs ? "" : "disabled"}>${I.minus}</button><span aria-label="Packs">${p.packs}</span><button data-use="ah.packs" data-run data-a="more" aria-label="One pack more" ${p.packs < 99 ? "" : "disabled"}>${I.plus}</button></div></li>`;
     };
     redraw(`${head("Albert Heijn")}
       ${data.ai === "failed" && data.missing.length ? `<p class="hint ah-failed">The AI didn't answer, so nothing was chosen for you. Tap an ingredient to choose from the search results.</p>` : ""}
       ${chosen.length ? `<ul class="ah-list">${chosen.map(row).join("")}</ul>` : ""}
       ${data.missing.length ? `<div class="sub-h">Without a product</div>
-        <ul class="ah-list">${data.missing.map((m) => `<li class="ah-item"><button class="ah-main" data-a="find" data-i="${m.i}"><span class="ah-txt"><b>${esc(lineText(m.i))}</b><span class="ah-sub">${AH_WHY[m.why]}</span></span></button></li>`).join("")}</ul>
-        <div class="actions"><button class="btn plain press" data-a="rest">Add ${data.missing.length === 1 ? "this" : `these ${data.missing.length}`} to Home Assistant list</button></div>` : ""}
+        <ul class="ah-list">${data.missing.map((m) => `<li class="ah-item"><button data-use="ah.find" class="ah-main" data-a="find" data-i="${m.i}"><span class="ah-txt"><b>${esc(lineText(m.i))}</b><span class="ah-sub">${AH_WHY[m.why]}</span></span></button></li>`).join("")}</ul>
+        <div class="actions"><button data-use="ah.rest" class="btn plain press" data-a="rest">Add ${data.missing.length === 1 ? "this" : `these ${data.missing.length}`} to Home Assistant list</button></div>` : ""}
       ${chosen.length ? `<div class="ah-total"><span>Estimated total</span><b>${euro(total)}</b></div>
         <p class="ah-date">${unpriced ? `${unpriced} without a price. ` : ""}Products and prices downloaded on ${esc(day)}</p>
-        <div class="actions stack"><a class="btn primary press ${buy.length ? "" : "off"}" id="ah-open" target="_blank" rel="noopener"${buy.length ? ` href="${esc(ahListUrl(buy))}"` : ' aria-disabled="true"'}>Open in Albert Heijn</a>
-        <button class="btn plain press" data-a="copy" ${buy.length ? "" : "disabled"}>${I.copy}Copy link</button></div>
+        <div class="actions stack"><a data-use="ah.open" class="btn primary press ${buy.length ? "" : "off"}" id="ah-open" target="_blank" rel="noopener"${buy.length ? ` href="${esc(ahListUrl(buy))}"` : ' aria-disabled="true"'}>Open in Albert Heijn</a>
+        <button data-use="ah.copy" class="btn plain press" data-a="copy" ${buy.length ? "" : "disabled"}>${I.copy}Copy link</button></div>
         <p class="hint ah-note">The link asks Albert Heijn to put these on your list. Check there that they arrived.</p>` : ""}`);
     $('[data-a="back"]', box).onclick = toFirst;
     $$("[data-p]", box).forEach((li) => {
@@ -1531,13 +1556,13 @@ function openAhProducts(sh, r, rows, factor, units) {
     const on = new Set(groups.keys());
     const short = [...new Map(lines.flatMap((i) => data.shortlists[i] || []).map((p) => [p[0], p])).values()];
     const back = () => { products(); sh.scrollTop = listY; };
-    const rowsHTML = (list, empty) => (list.length ? list.map(([id, name, size, price, icon, picture]) => `<button data-id="${id}" ${id === current ? 'aria-current="true"' : ""}>${tile(icon, picture)}<span class="ah-txt"><b>${esc(name)}</b><span class="ah-sub">${[size, price == null ? "no price" : euro(price)].filter(Boolean).map(esc).join(" · ")}</span></span>${id === current ? I.check : ""}</button>`).join("") : `<p class="hint">${empty}</p>`);
+    const rowsHTML = (list, empty) => (list.length ? list.map(([id, name, size, price, icon, picture]) => `<button data-use="ah.choose" data-id="${id}" ${id === current ? 'aria-current="true"' : ""}>${tile(icon, picture)}<span class="ah-txt"><b>${esc(name)}</b><span class="ah-sub">${[size, price == null ? "no price" : euro(price)].filter(Boolean).map(esc).join(" · ")}</span></span>${id === current ? I.check : ""}</button>`).join("") : `<p class="hint">${empty}</p>`);
     box.innerHTML = `${head("Choose a product")}
-      ${groups.size > 1 ? `<p class="hint">Change it for</p><div class="ah-which">${[...groups].map(([key, is]) => `<button class="chip press on" data-key="${esc(key)}" aria-pressed="true">${esc(byLine.get(is[0]).it.name)}</button>`).join("")}</div>`
+      ${groups.size > 1 ? `<p class="hint">Change it for</p><div class="ah-which">${[...groups].map(([key, is]) => `<button data-use="ah.which" class="chip press on" data-key="${esc(key)}" aria-pressed="true">${esc(byLine.get(is[0]).it.name)}</button>`).join("")}</div>`
         : `<p class="hint">${lines.map((i) => esc(lineText(i))).join("<br>")}</p>`}
       <input class="field" id="ah-q" type="search" placeholder="Search AH products" aria-label="Search AH products" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
       <div class="menu ah-results" id="ah-results">${rowsHTML(short, "Nothing found. Try a Dutch word.")}</div>
-      <div class="menu ah-none"><button data-id="">Not at AH</button></div>`;
+      <div class="menu ah-none"><button data-use="ah.not-at-ah" data-id="">Not at AH</button></div>`;
     sh.scrollTop = 0;
     $('[data-a="back"]', box).onclick = back;
     $$("[data-key]", box).forEach((b) => b.onclick = () => {
@@ -1548,11 +1573,12 @@ function openAhProducts(sh, r, rows, factor, units) {
       b.setAttribute("aria-pressed", now);
     });
     const field = $("#ah-q", box), results = $("#ah-results", box);
-    let timer, asked = 0;
+    let timer, asked = 0, searched = false;
     field.oninput = () => {
       clearTimeout(timer);
       const q = field.value.trim(), turn = ++asked;
       if (!q) { results.innerHTML = rowsHTML(short, "Nothing found. Try a Dutch word."); return; }
+      if (!searched) { searched = true; Usage.count("ah.search"); }
       timer = setTimeout(async () => {
         try {
           const res = await api("/ah/search", { method: "POST", body: { q } });
@@ -1592,7 +1618,7 @@ function stepsHTML(r) {
   const texts = stepTexts(r, r.servings ? store.get("servings." + r.id, r.servings) / r.servings : 1, unitsMode(r));
   const stepBody = (s, n) => `<p>${texts.get(s)}</p>
       ${(s.timers || []).length ? `<div class="timers">${s.timers.map((t) =>
-        `<button class="timer-chip glass press" data-timer="${t.seconds}" data-label="${esc(t.label || "Step " + n)}">${I.timer}${esc(secondsLabel(t.seconds))}</button>`).join("")}</div>` : ""}
+        `<button data-use="?step.timer" class="timer-chip glass press" data-timer="${t.seconds}" data-label="${esc(t.label || "Step " + n)}">${I.timer}${esc(secondsLabel(t.seconds))}</button>`).join("")}</div>` : ""}
       ${s.tip ? `<div class="tipline"><b>Tip</b> · ${esc(s.tip)}</div>` : ""}`;
   const blocks = stepBlocks(r);
   const keys = contentKeys(blocks.map((b) => b[0].text));
@@ -1602,10 +1628,10 @@ function stepsHTML(r) {
     const done = state.stepsDone.has(key), clip = clipOf(b[pick]);
     return `<li class="step ${done ? "done" : ""}" data-step="${esc(key)}"${clip ? ` data-clip="${clip.start},${clip.end}"` : ""}>
       <div class="under" aria-hidden="true">${I.check}</div><div class="step-row">
-      <div class="side"><button class="num" aria-label="Cross off step ${i + 1}" aria-pressed="${done}"><span>${i + 1}</span>${I.check}</button>
-      ${clip ? `<button class="at" aria-label="Play step ${i + 1} in the video, from ${clock(clip.start)}">${I.play}${clock(clip.start)}</button>` : ""}</div>
+      <div class="side"><button data-use="?step.number" class="num" aria-label="Cross off step ${i + 1}" aria-pressed="${done}"><span>${i + 1}</span>${I.check}</button>
+      ${clip ? `<button data-use="?step.play" class="at" aria-label="Play step ${i + 1} in the video, from ${clock(clip.start)}">${I.play}${clock(clip.start)}</button>` : ""}</div>
       <div class="body">${b.length > 1 ? `<div class="seg" role="group" aria-label="Ways to do step ${i + 1}">${b.map((s, j) =>
-        `<button class="${j === pick ? "on" : ""}" data-alt="${j}" aria-pressed="${j === pick}">${esc(s.label || "Option " + "ABCDEFGH"[j % 8])}</button>`).join("")}</div>` : ""}
+        `<button data-use="?step.switch" class="${j === pick ? "on" : ""}" data-alt="${j}" aria-pressed="${j === pick}">${esc(s.label || "Option " + "ABCDEFGH"[j % 8])}</button>`).join("")}</div>` : ""}
       ${stepBody(b[pick], i + 1)}</div></div></li>`;
   }).join("")}</ol>`;
 }
@@ -1616,7 +1642,7 @@ function openPrepSheet(r) {
   const texts = stepTexts({ ...r, steps: r.prep }, factor, unitsMode(r));
   const keys = contentKeys(r.prep.map((p) => p.text));
   openSheet(`<h3>Get ready first</h3>
-    <ul class="ingredients" id="prep">${r.prep.map((p, i) => `<li class="ing ${state.prepDone.has(keys[i]) ? "done" : ""}" data-prep="${esc(keys[i])}">
+    <ul class="ingredients" id="prep">${r.prep.map((p, i) => `<li data-use="recipe.prep-tick" class="ing ${state.prepDone.has(keys[i]) ? "done" : ""}" data-prep="${esc(keys[i])}">
       <span class="check">${I.check}</span><span class="txt">${texts.get(p)}</span></li>`).join("")}</ul>`,
   (sh) => {
     $("#prep", sh).onclick = (e) => {
@@ -1630,12 +1656,12 @@ function openPrepSheet(r) {
 
 function myTipsHTML(r) {
   return `<div class="notes-box"><b>My tips</b>${r.my_notes ? `<span>${esc(r.my_notes)}</span>` : "<span>Nothing yet.</span>"}
-    <button class="add-tip" data-act="tips">${r.my_notes ? "Change my tips" : "Add a tip"}</button></div>`;
+    <button data-use="recipe.tips" class="add-tip" data-act="tips">${r.my_notes ? "Change my tips" : "Add a tip"}</button></div>`;
 }
 
 function weekButtonHTML(r) {
   const on = inWeek(r);
-  return `<button class="icon-btn glass press ${on ? "accent" : ""}" data-act="week" aria-label="This week" aria-pressed="${on}">${on ? I.weekOn : I.week}</button>`;
+  return `<button data-use="recipe.week" class="icon-btn glass press ${on ? "accent" : ""}" data-act="week" aria-label="This week" aria-pressed="${on}">${on ? I.weekOn : I.week}</button>`;
 }
 
 async function toggleWeek(r, button) {
@@ -1657,7 +1683,7 @@ async function toggleWeek(r, button) {
 function cookedHTML(r) {
   const done = !!r.times_cooked && daysSince(r.last_cooked) <= 0;
   return `<section class="block cooked-log">
-    <button class="cooked-btn press ${done ? "glass done" : ""}" data-act="cooked" aria-pressed="${done}">${I.check}<span>${done ? "Cooked today" : "Cooked it"}</span>${done ? `<span class="cooked-undo">Undo</span>` : ""}</button>
+    <button data-use="${done ? "recipe.cooked-undo" : "recipe.cooked"}" class="cooked-btn press ${done ? "glass done" : ""}" data-act="cooked" aria-pressed="${done}">${I.check}<span>${done ? "Cooked today" : "Cooked it"}</span>${done ? `<span class="cooked-undo">Undo</span>` : ""}</button>
     ${r.times_cooked ? `<div class="cooked-when">${esc(madeText(r))}</div>` : ""}</section>`;
 }
 
@@ -1685,8 +1711,8 @@ function checkHTML(r) {
   if (!r.check?.length) return "";
   return `<div class="check-panel" id="checkpanel"><b>Check this</b>
     <ul>${r.check.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
-    <div class="row"><button class="chip glass press" data-act="edit">Edit recipe</button>
-    <button class="chip glass press" data-act="check-ok">It's fine</button></div></div>`;
+    <div class="row"><button data-use="recipe.check-edit" class="chip glass press" data-act="edit">Edit recipe</button>
+    <button data-use="recipe.check-ok" class="chip glass press" data-act="check-ok">It's fine</button></div></div>`;
 }
 
 async function dismissCheck(r) {
@@ -1703,11 +1729,11 @@ function detailHTML(r) {
   const wanted = store.get("servings." + r.id, servings);
   const factor = servings && wanted ? wanted / servings : 1;
   const eyebrow = r.tags && r.tags.length
-    ? r.tags.slice(0, 3).map((t) => `<button class="eyebrow-tag" data-tag="${esc(t)}">${esc(tagLabel(t))}</button>`).join('<span class="dot">·</span>')
+    ? r.tags.slice(0, 3).map((t) => `<button data-use="recipe.tag-top" class="eyebrow-tag" data-tag="${esc(t)}">${esc(tagLabel(t))}</button>`).join('<span class="dot">·</span>')
     : esc(PLATFORM[(r.source || {}).platform] || "");
   const errorPanel = r.status === "error" ? `<div class="error-panel"><h3>Couldn't read this recipe</h3><p>${esc(r.error || "Unknown error")}</p>
-      <div class="row"><button class="btn plain press" data-act="retry">${I.retry}Try again</button>
-      <button class="btn danger press" data-act="delete">${I.trash}Delete</button></div>
+      <div class="row"><button data-use="?recipe.again" class="btn plain press" data-act="retry">${I.retry}Try again</button>
+      <button data-use="?recipe.delete" class="btn danger press" data-act="delete">${I.trash}Delete</button></div>
       ${r.original_text ? `<div class="notes-box" style="white-space:pre-wrap;margin-top:16px"><b>Your original note</b>${esc(r.original_text)}</div>` : ""}</div>` : "";
   const busyPanel = busy ? `<div class="error-panel"><h3 style="display:flex;gap:10px;align-items:center"><span class="spinner"></span>${esc(r.progress || "Waiting in line")}</h3>
       <p>This usually takes 20–60 seconds. You can leave this page.</p></div>` : "";
@@ -1717,11 +1743,11 @@ function detailHTML(r) {
   return `<div class="detail page ${state.shuffle ? "shuffling" : ""} ${side}" style="--va:${m.width && m.height ? (m.width / m.height).toFixed(4) : 0.5625}">
     <div class="nav-bar glass dense" id="navbar"><div class="t">${esc(r.title || "")}</div></div>
     <div class="nav-float">
-      <div><button class="icon-btn glass press" data-act="back" aria-label="Back">${I.back}</button></div>
-      <div>${state.shuffle ? `<button class="icon-btn glass press" data-act="bin" aria-label="Delete">${I.trash}</button>` : ""}
+      <div><button data-use="recipe.back" class="icon-btn glass press" data-act="back" aria-label="Back">${I.back}</button></div>
+      <div>${state.shuffle ? `<button data-use="?shuffle.delete" class="icon-btn glass press" data-act="bin" aria-label="Delete">${I.trash}</button>` : ""}
       ${r.status === "ready" ? weekButtonHTML(r) : ""}
-      <button class="icon-btn glass press ${r.favorite ? "accent" : ""}" data-act="fav" aria-label="Favourite">${r.favorite ? I.heartFill : I.heart}</button>
-      <button class="icon-btn glass press" data-act="more" aria-label="More">${I.more}</button></div>
+      <button data-use="recipe.favourite" class="icon-btn glass press ${r.favorite ? "accent" : ""}" data-act="fav" aria-label="Favourite">${r.favorite ? I.heartFill : I.heart}</button>
+      <button data-use="recipe.more" class="icon-btn glass press" data-act="more" aria-label="More">${I.more}</button></div>
     </div>
     ${heroHTML(r)}
     <div class="head">
@@ -1738,27 +1764,27 @@ function detailHTML(r) {
     ${checkHTML(r)}
     ${photosHTML(r)}
     ${(r.ingredient_groups || []).length ? `<section class="block ing-block">
-      <div class="block-head"><div class="head-left"><h2>Ingredients</h2>${r.status === "ready" ? `<button class="edit-chip press" data-act="edit">Edit</button>` : ""}</div>
-        ${servings ? `<div class="stepper glass"><button class="press" data-serv="-1" aria-label="Fewer servings">${I.minus}</button>
+      <div class="block-head"><div class="head-left"><h2>Ingredients</h2>${r.status === "ready" ? `<button data-use="recipe.edit" class="edit-chip press" data-act="edit">Edit</button>` : ""}</div>
+        ${servings ? `<div class="stepper glass"><button data-use="recipe.servings" data-run class="press" data-serv="-1" aria-label="Fewer servings">${I.minus}</button>
           <span id="serv">${wanted} serving${wanted === 1 ? "" : "s"}</span>
-          <button class="press" data-serv="1" aria-label="More servings">${I.plus}</button></div>` : ""}
+          <button data-use="recipe.servings" data-run class="press" data-serv="1" aria-label="More servings">${I.plus}</button></div>` : ""}
       </div>
       ${hasOriginal(r) ? `<div class="seg units" role="group" aria-label="Units">${[["metric", "Metric"], ["original", "Original"]].map(([id, label]) =>
-        `<button class="${unitsMode(r) === id ? "on" : ""}" data-units="${id}" aria-pressed="${unitsMode(r) === id}">${label}</button>`).join("")}</div>` : ""}
+        `<button data-use="recipe.units" class="${unitsMode(r) === id ? "on" : ""}" data-units="${id}" aria-pressed="${unitsMode(r) === id}">${label}</button>`).join("")}</div>` : ""}
       <div id="ings">${ingredientsHTML(r, factor)}</div>
-      <button class="cook-toggle glass press" data-act="shop">${I.cart}<span>Add to shopping list</span></button>
+      <button data-use="recipe.shopping" class="cook-toggle glass press" data-act="shop">${I.cart}<span>Add to shopping list</span></button>
     </section>` : ""}
     ${(r.steps || []).length ? `<section class="block">
       <div class="block-head"><h2>Steps</h2></div>
-      ${(r.prep || []).length ? `<button class="cook-toggle glass press" data-act="prep">${I.ready}<span>Get ready first</span></button>` : ""}
+      ${(r.prep || []).length ? `<button data-use="recipe.prep" class="cook-toggle glass press" data-act="prep">${I.ready}<span>Get ready first</span></button>` : ""}
       ${stepsHTML(r)}
-      <button class="cook-toggle glass press ${cookOn ? "on" : ""}" data-act="wake">${I.sun}<span>${cookOn ? "Screen stays on while cooking" : "Keep screen on while cooking"}</span></button>
+      <button data-use="recipe.wake" class="cook-toggle glass press ${cookOn ? "on" : ""}" data-act="wake">${I.sun}<span>${cookOn ? "Screen stays on while cooking" : "Keep screen on while cooking"}</span></button>
       ${r.status === "ready" ? myTipsHTML(r) : ""}
       ${r.source_notes ? `<div class="notes-box"><b>From the source</b><span>${esc(r.source_notes)}</span></div>` : ""}
-      ${r.tags && r.tags.length ? `<div class="tags">${r.tags.map((t) => `<button class="tag press" data-tag="${esc(t)}">#${esc(tagLabel(t))}</button>`).join("")}</div>` : ""}
+      ${r.tags && r.tags.length ? `<div class="tags">${r.tags.map((t) => `<button data-use="recipe.tag" class="tag press" data-tag="${esc(t)}">#${esc(tagLabel(t))}</button>`).join("")}</div>` : ""}
     </section>` : ""}
     ${r.status === "ready" ? cookedHTML(r) : ""}
-    ${r.video_url && (r.ingredient_groups || []).length ? `<button class="jump-ings chip glass dense press" data-act="jump">Ingredients</button>` : ""}
+    ${r.video_url && (r.ingredient_groups || []).length ? `<button data-use="recipe.jump" class="jump-ings chip glass dense press" data-act="jump">Ingredients</button>` : ""}
   </div>`;
 }
 
@@ -1777,13 +1803,15 @@ function bindDetail(r) {
     if (item) item.favorite = r.favorite;
     await api("/" + r.id, { method: "PATCH", body: { favorite: r.favorite } }).then((saved) => { r.updated = saved.updated; }).catch((err) => toast(err.message));
   };
-  $('[data-act="retry"]')?.addEventListener("click", () => retry(r));
-  $$('[data-act="addphoto"]').forEach((b) => b.onclick = () => pickPhoto(r));
+  $('[data-act="retry"]')?.addEventListener("click", () => retry(r, "recipe.again"));
+  $$('[data-act="addphoto"]').forEach((b) => b.onclick = () => pickPhoto(r, "recipe.photo-add"));
   $$("[data-delphoto]").forEach((b) => b.onclick = () => deletePhoto(r, b.dataset.delphoto));
   const slides = $("#slides");
   if (slides && $("#dots")) {
+    let at = 0;
     slides.addEventListener("scroll", () => {
       const i = Math.round(slides.scrollLeft / slides.clientWidth);
+      if (i !== at) { at = i; Usage.count("recipe.photo-swipe", true); }
       $$("#dots i").forEach((d, n) => d.classList.toggle("on", n === i));
     }, { passive: true });
   }
@@ -1810,7 +1838,7 @@ function bindDetail(r) {
   $$('[data-act="edit"]').forEach((b) => b.onclick = () => editRecipe(r));
   $('[data-act="check-ok"]')?.addEventListener("click", () => dismissCheck(r));
   $('[data-act="tips"]')?.addEventListener("click", () => openTipsSheet(r));
-  $('[data-act="delete"]')?.addEventListener("click", () => removeRecipe(r));
+  $('[data-act="delete"]')?.addEventListener("click", () => removeRecipe(r, "recipe.delete"));
 
   // compact nav bar after the title scrolls away
   const navbar = $("#navbar"), title = $("#title");
@@ -1865,20 +1893,23 @@ function bindDetail(r) {
   const bindSteps = () => {
     const list = $("ol.steps");
     if (!list) return;
-    const swiped = swipeSteps(list, tickStep);
+    const swiped = swipeSteps(list, (li) => { Usage.count("step.swipe"); tickStep(li); });
     list.onclick = (e) => {
       const li = e.target.closest("li.step");
       if (!li || swiped()) return;
       const timer = e.target.closest(".timer-chip");
-      if (timer) return Timers.start(Number(timer.dataset.timer), timer.dataset.label, r);
+      if (timer) { Usage.count("step.timer"); return Timers.start(Number(timer.dataset.timer), timer.dataset.label, r); }
       const alt = e.target.closest("[data-alt]");
       if (alt) {
+        Usage.count("step.switch");
         store.set("alt." + r.id, { ...store.get("alt." + r.id, {}), [li.dataset.step]: Number(alt.dataset.alt) });
         list.outerHTML = stepsHTML(r);
         return bindSteps();
       }
-      if (e.target.closest(".num") || li.classList.contains("done")) return tickStep(li);
+      const num = e.target.closest(".num");
+      if (num || li.classList.contains("done")) { Usage.count(num ? "step.number" : "step.reopen"); return tickStep(li); }
       if (li.dataset.clip && Clip.play) {
+        Usage.count("step.play");
         const [start, end] = li.dataset.clip.split(",").map(Number);
         return Clip.play({ start, end, key: li.dataset.step });
       }
@@ -1993,7 +2024,7 @@ function setupVideo() {
     if (e.target.closest(".video-ui, .pull-hint")) return;
     if (held) { held = false; return; }
     endClip(); // from here on it is just the video
-    vid.paused ? play() : vid.pause();
+    if (vid.paused) { Usage.count("video.play"); play(); } else vid.pause();
   });
   vid.onplay = sync; vid.onpause = sync;
   vid.onended = () => { release(false); endClip(); vid.currentTime = 0; sync(); };
@@ -2012,7 +2043,7 @@ function setupVideo() {
   };
   scrub.onpointerdown = (e) => { e.stopPropagation(); endClip(); scrub.setPointerCapture(e.pointerId); scrub.classList.add("active"); seek(e.clientX); };
   scrub.onpointermove = (e) => { if (scrub.classList.contains("active")) seek(e.clientX); };
-  scrub.onpointerup = () => scrub.classList.remove("active");
+  scrub.onpointerup = () => { scrub.classList.remove("active"); Usage.count("video.scrub", true); };
   scrub.onclick = (e) => e.stopPropagation();
 
   // ---- hold a side of the playing video, TikTok style: right 20% plays at 2x,
@@ -2052,6 +2083,7 @@ function setupVideo() {
     if (!p || vid.paused || vid.ended || ScrollLock.on || Swipe.horizontal) return;
     endClip();
     p.on = held = Hold.active = true;
+    Usage.count(p.dir > 0 ? "video.forward" : "video.rewind");
     p.muted = vid.muted; p.rate = vid.playbackRate;
     hero.classList.add("holding");
     if (p.dir > 0) forward(p);
@@ -2218,7 +2250,7 @@ function setupVideo() {
     hideHint();
     startY = null; pull = 0;
     if (!wasPulling) return;
-    if (go) isTall() ? collapse() : expand();
+    if (go) { Usage.count("video.pull"); isTall() ? collapse() : expand(); }
     else animateTo(isTall() ? window.innerHeight : startH, () => { if (!isTall()) hero.style.height = ""; });
   };
   document.addEventListener("touchstart", onStart, { passive: true });
@@ -2309,11 +2341,12 @@ const Timers = {
       const ring = `<svg class="ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="4"/>
         <circle cx="18" cy="18" r="15" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round"
         stroke-dasharray="${(94.2 * p).toFixed(1)} 94.2" transform="rotate(-90 18 18)"/></svg>`;
-      return `<button class="dock-pill glass dense press ${left <= 0 ? "done" : ""}" data-tid="${t.id}">${ring}<span>${left <= 0 ? "Done" : clock(left)}</span><small>${esc(t.label || "")}</small></button>`;
+      return `<button data-use="?timer.remove" class="dock-pill glass dense press ${left <= 0 ? "done" : ""}" data-tid="${t.id}">${ring}<span>${left <= 0 ? "Done" : clock(left)}</span><small>${esc(t.label || "")}</small></button>`;
     }).join("");
     $$("[data-tid]", dock).forEach((b) => b.onclick = () => {
       const t = this.list.find((x) => x.id === Number(b.dataset.tid));
       if (t && t.end > Date.now() && !confirmTimerStop()) return;
+      Usage.count("timer.remove");
       this.remove(Number(b.dataset.tid));
     });
     if (!this.tick) this.tick = setInterval(() => this.render(), 1000);
@@ -2336,7 +2369,7 @@ document.addEventListener("visibilitychange", () => {
 // ------------------------------------------------------------------ sheets
 function openSheet(html, onMount) {
   const root = $("#sheet-root");
-  root.innerHTML = `<div class="sheet-backdrop"></div><div class="sheet glass dense" role="dialog"><div class="grabber"></div>${html}</div>`;
+  root.innerHTML = `<div data-use="sheet.outside" class="sheet-backdrop"></div><div class="sheet glass dense" role="dialog"><div class="grabber"></div>${html}</div>`;
   const bd = $(".sheet-backdrop", root), sh = $(".sheet", root);
   ScrollLock.lock();
   requestAnimationFrame(() => { bd.classList.add("open"); sh.classList.add("open"); });
@@ -2353,7 +2386,7 @@ function openSheet(html, onMount) {
   sh.addEventListener("touchend", (e) => {
     if (y0 == null) return; const dy = e.changedTouches[0].clientY - y0; y0 = null;
     sh.style.transition = ""; sh.style.transform = "";
-    if (dy > 110) close();
+    if (dy > 110) { Usage.count("sheet.drag"); close(); }
   });
   onMount?.(sh, close);
   return close;
@@ -2364,20 +2397,21 @@ function openAddSheet() {
     <p class="hint">Paste a link to a TikTok, Instagram post or recipe website. Tip: the Save Recipe shortcut in the share sheet does this in one tap.</p>
     <textarea class="field" id="add-url" rows="2" placeholder="https://…" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
     <div class="actions">
-      <button class="btn plain press" id="add-paste">${I.paste}Paste</button>
-      <label class="btn plain press">${I.photo}Photo/PDF<input type="file" id="add-file" accept="image/*,application/pdf" hidden></label>
+      <button data-use="add.paste" class="btn plain press" id="add-paste">${I.paste}Paste</button>
+      <label data-use="?add.file" class="btn plain press">${I.photo}Photo/PDF<input type="file" id="add-file" accept="image/*,application/pdf" hidden></label>
     </div>
-    <div class="actions"><button class="btn primary press" id="add-go">Save Recipe</button></div>`,
+    <div class="actions"><button data-use="?add.link" class="btn primary press" id="add-go">Save Recipe</button></div>`,
   (sh, close) => {
     const field = $("#add-url", sh);
     setTimeout(() => field.focus(), 350);
     $("#add-paste", sh).onclick = async () => {
       try { field.value = (await navigator.clipboard.readText()).trim(); } catch { toast("Long-press the field to paste"); }
     };
-    const submit = async (body) => {
+    const submit = async (body, use) => {
       const go = $("#add-go", sh); go.disabled = true; go.textContent = "Saving…";
       try {
         const res = await api("", { method: "POST", body });
+        Usage.count(use);
         close();
         toast(res.created ? "Saving recipe…" : "Already in your recipes");
         await loadList();
@@ -2387,11 +2421,11 @@ function openAddSheet() {
     $("#add-go", sh).onclick = () => {
       const v = field.value.trim();
       if (!v) return toast("Paste a link first");
-      submit(/^https?:\/\//i.test(v) ? { url: v } : { text: v });
+      if (/^https?:\/\//i.test(v)) submit({ url: v }, "add.link"); else submit({ text: v }, "add.text");
     };
     $("#add-file", sh).onchange = (e) => {
       const f = e.target.files[0]; if (!f) return;
-      const fd = new FormData(); fd.append("file", f, f.name); submit(fd);
+      const fd = new FormData(); fd.append("file", f, f.name); submit(fd, "add.file");
     };
   });
 }
@@ -2425,17 +2459,17 @@ function openMoreSheet(r) {
   const url = (r.source || {}).url_canonical || (r.source || {}).url;
   let pdfFile = null;
   openSheet(`<div class="menu">
-      ${url ? `<button data-m="open">${I.link}Open original</button>` : ""}
-      ${r.status === "ready" ? `<button data-m="pdf" disabled>${I.doc}<span>Preparing PDF…</span></button>` : ""}
-      ${navigator.share ? `<button data-m="share">${I.share}Share link</button>` : ""}
-      ${r.status === "ready" ? `<button data-m="edit">${I.pen}Edit recipe</button>
-      <button data-m="copy">${I.copy}Copy from another recipe</button>
-      <button data-m="photo">${I.camera}Add photo</button>` : ""}
-      ${r.status === "ready" && r.restore ? `<button data-m="restore">${I.undo}${r.restore === "original" ? "Restore original recipe" : "Restore my version"}</button>` : ""}
-      <button data-m="reset">${I.check}Uncheck ingredients and steps</button>
-      <button data-m="retry">${I.retry}Read recipe again</button>
-      ${state.admin ? `<button data-m="dev">${I.code}${Dev.el ? "Hide developer view" : "Developer"}</button>` : ""}
-      <button data-m="delete" class="danger">${I.trash}Delete recipe</button>
+      ${url ? `<button data-use="menu.original" data-m="open">${I.link}Open original</button>` : ""}
+      ${r.status === "ready" ? `<button data-use="menu.pdf" data-m="pdf" disabled>${I.doc}<span>Preparing PDF…</span></button>` : ""}
+      ${navigator.share ? `<button data-use="menu.share" data-m="share">${I.share}Share link</button>` : ""}
+      ${r.status === "ready" ? `<button data-use="menu.edit" data-m="edit">${I.pen}Edit recipe</button>
+      <button data-use="menu.copy" data-m="copy">${I.copy}Copy from another recipe</button>
+      <button data-use="?menu.photo" data-m="photo">${I.camera}Add photo</button>` : ""}
+      ${r.status === "ready" && r.restore ? `<button data-use="?menu.restore" data-m="restore">${I.undo}${r.restore === "original" ? "Restore original recipe" : "Restore my version"}</button>` : ""}
+      <button data-use="menu.uncheck" data-m="reset">${I.check}Uncheck ingredients and steps</button>
+      <button data-use="?menu.again" data-m="retry">${I.retry}Read recipe again</button>
+      ${state.admin ? `<button data-use="menu.developer" data-m="dev">${I.code}${Dev.el ? "Hide developer view" : "Developer"}</button>` : ""}
+      <button data-use="?menu.delete" data-m="delete" class="danger">${I.trash}Delete recipe</button>
     </div>`,
   (sh, close) => {
     // iOS only opens the share menu straight from a tap, so the file is made while this menu opens.
@@ -2451,19 +2485,20 @@ function openMoreSheet(r) {
       if (m === "open") window.open(url, "_blank");
       if (m === "share") navigator.share({ title: r.title, url }).catch(() => {});
       if (m === "reset") { resetTicks(); renderDetail(r.id); }
-      if (m === "photo") pickPhoto(r);
+      if (m === "photo") pickPhoto(r, "menu.photo");
       if (m === "edit") editRecipe(r);
       if (m === "copy") editRecipe(r, { copy: true });
       if (m === "restore") restoreRecipe(r);
-      if (m === "retry") retry(r);
+      if (m === "retry") retry(r, "menu.again");
       if (m === "dev") Dev.toggle(r);
-      if (m === "delete") removeRecipe(r);
+      if (m === "delete") removeRecipe(r, "menu.delete");
     });
   });
 }
 
-async function retry(r) {
+async function retry(r, use) {
   if (r.restore === "original" && !window.confirm("You changed this recipe. Reading it again replaces your changes. Your version is kept, so you can put it back from the ••• menu. Your tips stay.")) return;
+  Usage.count(use);
   try { await api("/" + r.id + "/retry", { method: "POST" }); } catch (err) { return toast(err.message); }
   toast("Reading recipe again…");
   renderDetail(r.id);
@@ -2477,7 +2512,7 @@ async function editRecipe(r, opts) {
   if (route().id !== r.id) return;
   if (!state.recipes) await loadList().catch(() => {});
   editor ||= window.RecipeEditor({
-    $, $$, esc, I, api, toast, openSheet, store, secondsLabel, unitLabel, scaleOriginal,
+    count: Usage.count, $, $$, esc, I, api, toast, openSheet, store, secondsLabel, unitLabel, scaleOriginal,
     itemHTML: (it) => ingredientHTML(it),
     recipes: () => state.recipes || [],
     onClose: (recipe) => renderDetail(recipe.id),
@@ -2496,7 +2531,7 @@ async function editRecipe(r, opts) {
 function openTipsSheet(r) {
   openSheet(`<h3>My Tips</h3><p class="hint">Yours only: reading the recipe again keeps them.</p>
     <textarea class="field" rows="5" id="tips" placeholder="What to remember next time">${esc(r.my_notes || "")}</textarea>
-    <div class="actions"><button class="btn primary press" id="tips-save">Save</button></div>`,
+    <div class="actions"><button data-use="recipe.tips-save" class="btn primary press" id="tips-save">Save</button></div>`,
   (sh, close) => {
     $("#tips-save", sh).onclick = async () => {
       try {
@@ -2514,6 +2549,7 @@ function openTipsSheet(r) {
 async function restoreRecipe(r) {
   const text = r.restore === "original" ? "Put back the original recipe? Your version is kept." : "Put your own version back? The new one is kept.";
   if (!window.confirm(text)) return;
+  Usage.count("menu.restore");
   try {
     const saved = await api("/" + r.id + "/restore", { method: "POST", body: { which: r.restore } });
     store.set("servings." + r.id, saved.servings);
@@ -2523,13 +2559,20 @@ async function restoreRecipe(r) {
   } catch (err) { toast(err.message); }
 }
 
-async function removeRecipe(r) {
+async function removeRecipe(r, use) {
   if (!window.confirm(`Delete “${r.title || "this recipe"}”?`)) return;
+  Usage.count(use);
   try { await api("/" + r.id, { method: "DELETE" }); } catch (err) { return toast(err.message); }
   state.recipes = (state.recipes || []).filter((x) => x.id !== r.id);
   if (state.shuffle) return leaveDeleted(r.id);
   location.hash = "#/";
 }
+
+// what a setting counts as (usage.py)
+const SETTING_USE = {
+  ai_task_entity: "settings.ai-task", language: "settings.language", stt_entity: "settings.speech",
+  todo_entity: "settings.todo", notify_service: "settings.notify",
+};
 
 async function openSettingsSheet() {
   let info = {}, staples = null;
@@ -2540,7 +2583,7 @@ async function openSettingsSheet() {
   const select = (key, label, emptyLabel) => {
     const list = [...(choices[key] || [])];
     if (opts[key] && !list.some((c) => c.id === opts[key])) list.push({ id: opts[key], name: opts[key] });
-    return `<label class="opt"><span>${label}</span><select class="field" data-opt="${key}">
+    return `<label class="opt"><span>${label}</span><select data-use="${SETTING_USE[key]}" class="field" data-opt="${key}">
       ${emptyLabel ? `<option value="">${emptyLabel}</option>` : ""}
       ${list.map((c) => `<option value="${esc(c.id)}" ${c.id === opts[key] ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
     </select></label>`;
@@ -2548,15 +2591,15 @@ async function openSettingsSheet() {
   openSheet(`<h3>Recipes</h3>
     <div class="sub-h">Timers</div>
     <div class="menu">
-      <button data-mode="clock">${mode === "clock" ? I.check : '<svg viewBox="0 0 24 24"></svg>'}Start in the Clock app (via Shortcuts)</button>
-      <button data-mode="app">${mode === "app" ? I.check : '<svg viewBox="0 0 24 24"></svg>'}Only show in this app</button>
+      <button data-use="settings.timer-mode" data-mode="clock">${mode === "clock" ? I.check : '<svg viewBox="0 0 24 24"></svg>'}Start in the Clock app (via Shortcuts)</button>
+      <button data-use="settings.timer-mode" data-mode="app">${mode === "app" ? I.check : '<svg viewBox="0 0 24 24"></svg>'}Only show in this app</button>
     </div>
-    <input class="field" id="sc-name" value="${esc(shortcut)}" placeholder="Shortcut name" style="margin-top:8px">
+    <input data-use="settings.timer-name" class="field" id="sc-name" value="${esc(shortcut)}" placeholder="Shortcut name" style="margin-top:8px">
     ${info.is_admin && info.options ? `<div class="sub-h">Reading recipes</div>
       ${select("ai_task_entity", "AI Task", "Automatic")}
       ${select("language", "Recipe language")}
       <label class="opt row"><span>Listen to videos<small>Speech-to-text: completes the recipe and links steps to the video</small></span>
-        <button class="switch" role="switch" data-opt-toggle="transcribe" aria-checked="${!!opts.transcribe}" aria-label="Listen to videos"></button></label>
+        <button data-use="settings.listen" class="switch" role="switch" data-opt-toggle="transcribe" aria-checked="${!!opts.transcribe}" aria-label="Listen to videos"></button></label>
       ${select("stt_entity", "Speech-to-text", "Automatic")}
       <div class="sub-h">Shopping and notifications</div>
       ${select("todo_entity", "To-do list for shopping", "Automatic")}
@@ -2564,20 +2607,21 @@ async function openSettingsSheet() {
     ${info.is_admin ? `<div class="sub-h">Instagram</div>
       <p class="hint" style="text-align:left">Instagram blocks some downloads without a login. Paste the <b>sessionid</b> cookie (or a cookies.txt export) of an Instagram account here. A second account is safest. ${info.instagram_cookies ? "<b>Cookies are set.</b>" : ""}</p>
       <textarea class="field" id="ig" rows="2" placeholder="${info.instagram_cookies ? "Paste new cookies to replace, or leave empty and save to remove" : "sessionid=…"}"></textarea>
-      <div class="actions"><button class="btn plain press" id="ig-save">Save cookies</button></div>` : ""}
+      <div class="actions"><button data-use="settings.instagram" class="btn plain press" id="ig-save">Save cookies</button></div>` : ""}
     ${staples ? `<div class="sub-h">Pantry staples</div>
       <p class="hint" style="text-align:left">Not selected when you add a recipe to the shopping list. One per line, matched on the whole name: “pepper” does not match “bell pepper”.</p>
       <textarea class="field" id="staples" rows="6" autocapitalize="off" spellcheck="false">${esc(staples.join("\n"))}</textarea>
-      <div class="actions"><button class="btn plain press" id="staples-reset">Starting list</button>
-      <button class="btn plain press" id="staples-save">Save staples</button></div>` : ""}
+      <div class="actions"><button data-use="?settings.staples-reset" class="btn plain press" id="staples-reset">Starting list</button>
+      <button data-use="settings.staples" class="btn plain press" id="staples-save">Save staples</button></div>` : ""}
     <div class="sub-h">About</div>
     <div class="kv"><span>Recipes</span><span>${info.count ?? "–"}</span></div>
     ${info.errors ? `<div class="kv"><span>Couldn't read</span><span>${info.errors}</span></div>` : ""}
     <div class="kv"><span>Version</span><span>${esc(info.version || "")}</span></div>
     <div class="kv"><span>yt-dlp</span><span>${esc(info.yt_dlp || "not installed")}</span></div>
     ${info.webhook_path ? `<div class="kv"><span>Share webhook</span><span>${esc(location.origin + info.webhook_path)}</span></div>
-      <div class="actions"><button class="btn plain press" id="copy-hook">Copy webhook URL</button></div>` : ""}
-    <div class="actions"><button class="btn plain press" id="logout">Sign out</button></div>`,
+      <div class="actions"><button data-use="settings.webhook" class="btn plain press" id="copy-hook">Copy webhook URL</button></div>` : ""}
+    ${info.is_admin ? `<div class="actions"><button data-use="settings.usage" class="btn plain press" id="usage">What gets used</button></div>` : ""}
+    <div class="actions"><button data-use="settings.sign-out" class="btn plain press" id="logout">Sign out</button></div>`,
   (sh) => {
     $$("[data-mode]", sh).forEach((b) => b.onclick = () => { store.set("timerMode", b.dataset.mode); openSettingsSheet(); });
     $("#sc-name", sh).onchange = (e) => store.set("timerShortcut", e.target.value.trim() || "Recipe Timer");
@@ -2608,9 +2652,58 @@ async function openSettingsSheet() {
       } catch (err) { toast(err.message); }
     };
     $("#staples-save", sh)?.addEventListener("click", () => saveStaples($("#staples", sh).value.split(/[\n,]/), "Staples saved"));
-    $("#staples-reset", sh)?.addEventListener("click", () => window.confirm("Replace your list with the starting list?") && saveStaples(null, "Starting list is back"));
+    $("#staples-reset", sh)?.addEventListener("click", () => {
+      if (!window.confirm("Replace your list with the starting list?")) return;
+      Usage.count("settings.staples-reset");
+      saveStaples(null, "Starting list is back");
+    });
     $("#copy-hook", sh)?.addEventListener("click", () => navigator.clipboard.writeText(location.origin + info.webhook_path).then(() => toast("Copied")));
+    $("#usage", sh)?.addEventListener("click", openUsageSheet);
     $("#logout", sh).onclick = () => { Auth.save(null); location.reload(); };
+  });
+}
+
+// ------------------------------------------------------------------ what gets used (usage.py)
+// For admins, from Settings: which functions are used, to see what can go. It only shows numbers;
+// nothing is hidden or removed by itself.
+async function openUsageSheet() {
+  await Promise.race([Usage.send(), new Promise((ok) => setTimeout(ok, 1500))]); // what was just done counts too
+  let data;
+  try { data = await api("/usage"); } catch (err) { return toast(err.message); }
+  const PERIODS = [["7", "7 days"], ["30", "30 days"], ["all", "All"]];
+  const date = (d) => new Date(d + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  let period = "30";
+  const total = (f) => f.counts[period][0] + f.counts[period][1];
+  const row = (f, where) => {
+    const [phone, wide] = f.counts[period], n = phone + wide;
+    const sub = [
+      where, f.last ? `last ${agoText(f.last)}` : "", n ? [phone && `${phone} phone`, wide && `${wide} wide`].filter(Boolean).join(" + ") : "",
+      f.since > data.since ? `counted since ${date(f.since)}` : "",
+    ].filter(Boolean).join(" · ");
+    return `<div class="use-row" data-id="${f.id}"><span>${esc(f.label)}${sub ? `<small>${esc(sub)}</small>` : ""}</span><b>${n || ""}</b></div>`;
+  };
+  // screens in the order of the app, the functions in them most used first
+  const perScreen = (test, title) => {
+    const html = data.groups.map((g) => [g.name, g.functions.filter(test).sort((a, b) => total(b) - total(a))])
+      .filter(([, list]) => list.length).map(([name, list]) => `<div class="sub-h">${esc(name)}</div>${list.map((f) => row(f)).join("")}`).join("");
+    return html ? `<h4>${title}</h4>${html}` : "";
+  };
+  const draw = (sh) => {
+    const all = data.groups.flatMap((g) => g.functions.map((f) => [f, g.name])), used = all.filter(([f]) => total(f));
+    $$("[data-period]", sh).forEach((b) => { const on = b.dataset.period === period; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+    $("#use-list", sh).innerHTML = `<p class="hint" id="use-count">${used.length} of ${all.length} functions used${period === "all" ? "" : ` in the last ${period} days`}. Counting since ${date(data.since)}.</p>
+      ${used.length ? `<h4>Most used</h4>${used.sort(([a], [b]) => total(b) - total(a)).slice(0, 10).map(([f, name]) => row(f, name)).join("")}` : ""}
+      ${perScreen(total, "By screen")}
+      ${perScreen((f) => f.last && !total(f), `Not in the last ${period} days`)}
+      <div id="use-never">${perScreen((f) => !f.last, "Never used")}</div>`;
+  };
+  openSheet(`<h3>What Gets Used</h3>
+    <div class="use-period"><div class="seg" role="group" aria-label="Period">${PERIODS.map(([id, label]) => `<button data-use="-" data-period="${id}">${label}</button>`).join("")}</div></div>
+    <div id="use-list" class="use-list"></div>
+    <p class="hint">All devices and people together. “Wide” is the landscape layout. Some functions only show up when they are needed, so never used can also mean never needed.</p>`,
+  (sh) => {
+    draw(sh);
+    $$("[data-period]", sh).forEach((b) => b.onclick = () => { period = b.dataset.period; draw(sh); });
   });
 }
 
@@ -2649,7 +2742,7 @@ const Dev = {
     if (text == null || text === "" || (Array.isArray(text) && !text.length)) return "";
     const full = path ? this.fullLength(path, text) : 0;
     text = Array.isArray(text) ? text.join("\n\n") : String(text);
-    return `<details ${open ? "open" : ""}${full ? ` data-full="${esc(path)}"` : ""}><summary>${title}<small>${(full || text.length).toLocaleString("en")} chars</small></summary><pre>${esc(text)}${full ? "\n…" : ""}</pre></details>`;
+    return `<details ${open ? "open" : ""}${full ? ` data-full="${esc(path)}"` : ""}><summary data-use="dev.text">${title}<small>${(full || text.length).toLocaleString("en")} chars</small></summary><pre>${esc(text)}${full ? "\n…" : ""}</pre></details>`;
   },
   // The full length of a text the server cut, 0 when it came whole.
   fullLength(path, value) {
@@ -2673,7 +2766,7 @@ const Dev = {
   },
   async load() {
     const r = this.recipe, el = this.el;
-    const head = `<div class="dev-head"><h3>Developer</h3><button class="icon-btn glass press" data-dev="close" aria-label="Close developer view">${I.close}</button></div>`;
+    const head = `<div class="dev-head"><h3>Developer</h3><button data-use="dev.close" class="icon-btn glass press" data-dev="close" aria-label="Close developer view">${I.close}</button></div>`;
     const bindClose = () => { $('[data-dev="close"]', el).onclick = () => { store.set("dev", false); this.close(); }; };
     if (!el.firstChild) { el.innerHTML = head + `<p class="hint">Loading…</p>`; bindClose(); }
     let res;
@@ -2691,7 +2784,7 @@ const Dev = {
       ${kv("Status", r.status)}${kv("Platform", d.platform || (r.source || {}).platform)}${kv("Chosen link", d.url || (r.source || {}).url)}
       ${kv("AI Task", ai.entity)}${kv("Processed", d.finished ? new Date(d.finished).toLocaleString() : "")}${kv("Media folder", res.folder)}
       ${!res.available ? `<p class="hint" style="margin-top:18px">No debug data for this recipe yet. It is recorded the next time the recipe is read.</p>
-        <div class="actions"><button class="btn plain press" data-dev="retry">${I.retry}Read recipe again</button></div>` : `
+        <div class="actions"><button data-use="?dev.again" class="btn plain press" data-dev="retry">${I.retry}Read recipe again</button></div>` : `
       ${timings ? `<div class="sub-h">Timings</div>${timings}` : ""}
       ${(d.notes || []).length ? `<div class="sub-h">Pipeline notes</div>${d.notes.map((n) => `<div class="dev-note">${esc(n)}</div>`).join("")}` : ""}
       ${errors.length ? `<div class="sub-h">Errors</div>${errors.map((n) => `<div class="dev-note err">${esc(n)}</div>`).join("")}` : ""}
@@ -2705,8 +2798,8 @@ const Dev = {
       <div class="sub-h">Experiment</div>
       <p class="hint" style="text-align:left">Runs only the AI step again on the material above. Nothing is saved until you confirm.</p>
       <textarea class="field" id="dev-instr" rows="2" placeholder="Extra instruction (optional)"></textarea>
-      <details class="dev-edit" id="dev-edit"><summary>Edit the full prompt</summary><textarea class="field mono" id="dev-prompt" rows="14" spellcheck="false"${fullPrompt === null ? " disabled placeholder=\"Loading…\"" : ""}>${esc(fullPrompt ?? "")}</textarea></details>
-      <div class="actions"><button class="btn primary press" id="dev-run">Re-run AI only</button></div>
+      <details class="dev-edit" id="dev-edit"><summary data-use="dev.prompt">Edit the full prompt</summary><textarea class="field mono" id="dev-prompt" rows="14" spellcheck="false"${fullPrompt === null ? " disabled placeholder=\"Loading…\"" : ""}>${esc(fullPrompt ?? "")}</textarea></details>
+      <div class="actions"><button data-use="dev.run" class="btn primary press" id="dev-run">Re-run AI only</button></div>
       <div id="dev-result"></div>`}`;
     bindClose();
     this.bindFull(el, r);
@@ -2717,7 +2810,7 @@ const Dev = {
       try { fullPrompt = await this.fullText(r, "ai.prompt"); area.value = fullPrompt; area.disabled = false; }
       catch (err) { toast(err.message, 4000); }
     });
-    $('[data-dev="retry"]', el)?.addEventListener("click", () => retry(r));
+    $('[data-dev="retry"]', el)?.addEventListener("click", () => retry(r, "dev.again"));
     const run = $("#dev-run", el);
     if (run) run.onclick = async () => {
       const instruction = $("#dev-instr", el).value.trim();
@@ -2764,7 +2857,7 @@ const Dev = {
       ${cur.map(([label, html], i) => (html || next[i][1]) ? `<div class="cmp-k ${html !== next[i][1] ? "diff" : ""}">${label}${html !== next[i][1] ? " · changed" : ""}</div>
         <div class="cmp"><div>${html || "–"}</div><div>${next[i][1] || "–"}</div></div>` : "").join("")}
       ${raw}
-      <div class="actions"><button class="btn plain press" id="dev-discard">Discard</button><button class="btn primary press" id="dev-save">Save new version</button></div>`;
+      <div class="actions"><button data-use="dev.discard" class="btn plain press" id="dev-discard">Discard</button><button data-use="dev.save" class="btn primary press" id="dev-save">Save new version</button></div>`;
     $("#dev-discard", out).onclick = () => { out.innerHTML = ""; };
     $("#dev-save", out).onclick = async () => {
       try {
@@ -2787,6 +2880,7 @@ async function boot() {
     return;
   }
   if (!Auth.tokens) { Auth.login(); return; }
+  Usage.start();
   window.addEventListener("hashchange", render);
   Timers.render();
   // The saved list draws the library at once; without one (the very first start) the

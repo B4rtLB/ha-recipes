@@ -14,9 +14,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.util import slugify
 
-from . import ah_match, collection, sources
+from . import ah_match, collection, sources, usage
 from .check import dismiss
-from .const import STORAGE_KEY, STORAGE_VERSION
+from .const import STORAGE_KEY, STORAGE_VERSION, USAGE_KEY, USAGE_SAVE_DELAY
 from .cooked import set_cooked
 from .locks import RecipeLocks
 from .pantry import DEFAULT_STAPLES
@@ -371,3 +371,48 @@ def normalize_url(url: str) -> str:
     host = parts.netloc.lower().removeprefix("www.").removeprefix("m.")
     path = parts.path.rstrip("/")
     return f"{host}{path}"
+
+
+class UsageLog:
+    """How often each function of the app is used (usage.py), in its own Store."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self._store: Store[dict[str, Any]] = Store(hass, 1, USAGE_KEY)
+        self._data: dict[str, Any] = {}
+        self._waiting = False  # a write is planned
+
+    async def async_load(self, today: date) -> None:
+        """Read the counts, or start counting."""
+        stored = await self._store.async_load()
+        self._data = usage.load(stored, today)
+        if self._data["since"] != (stored or {}).get("since"):
+            self._save_later()
+
+    @callback
+    def async_add(self, body: Any, today: date) -> dict[str, Any]:
+        """Count a batch from the app. ValueError when it is not one."""
+        batch_id, days, refused = usage.read_batch(body, today)
+        counted = usage.add(self._data, batch_id, days, today)
+        if counted:
+            self._save_later()
+        return {"counted": counted, "refused": refused}
+
+    def overview(self, today: date) -> dict[str, Any]:
+        """Every function with its counts."""
+        return usage.overview(self._data, today)
+
+    def _save_later(self) -> None:
+        # Planned once: a new call would push the write further and further away. Home Assistant
+        # writes what is waiting when it stops.
+        if not self._waiting:
+            self._waiting = True
+            self._store.async_delay_save(self._to_save, USAGE_SAVE_DELAY)
+
+    def _to_save(self) -> dict[str, Any]:
+        self._waiting = False
+        return self._data
+
+    async def async_stop(self) -> None:
+        """Write what is waiting (the integration is reloaded)."""
+        if self._waiting:
+            await self._store.async_save(self._to_save())

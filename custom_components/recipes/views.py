@@ -38,7 +38,7 @@ from .const import (
     URL_APP,
     VERSION,
 )
-from . import ah_match, check, cooked, debuglog, edit, pantry, pdf, video
+from . import ah_match, check, cooked, debuglog, edit, pantry, pdf, usage, video
 from .pipeline import async_new_recipe_from_payload, save_upload
 from .store import utcnow_iso
 from .week import week_until
@@ -464,6 +464,30 @@ class CollectionView(HomeAssistantView):
         except KeyError:
             return self.json_message("Not found", HTTPStatus.NOT_FOUND)
         return self.json({"collections": store.collections})
+
+
+class UsageView(HomeAssistantView):
+    """Which functions of the app are used. Only counts: never who, or with which recipe."""
+
+    url = URL_API + "/usage"
+    name = "api:recipes:usage"
+
+    async def get(self, request: web.Request) -> web.Response:
+        """Every function with its counts (admin only)."""
+        hass: HomeAssistant = request.app["hass"]
+        if not request["hass_user"].is_admin:
+            return self.json_message("Admin only", HTTPStatus.FORBIDDEN)
+        return self.json(_data(hass).usage.overview(dt_util.now().date()))
+
+    async def post(self, request: web.Request) -> web.Response:
+        """A batch of counts from the app (usage.read_batch), any user."""
+        hass: HomeAssistant = request.app["hass"]
+        if (request.content_length or usage.MAX_BYTES + 1) > usage.MAX_BYTES:
+            return self.json_message("Too big", HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        try:
+            return self.json(_data(hass).usage.async_add(await request.json(), dt_util.now().date()))
+        except ValueError as err:
+            return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
 
 
 class RecipeRestoreView(HomeAssistantView):
@@ -978,7 +1002,7 @@ def register_views(hass: HomeAssistant) -> None:
     """Register all HTTP views."""
     for view in (
         AppIndexView, ServiceWorkerView, ManifestView, RecipesListView, SettingsView,
-        RecipeParseView, StaplesView, CollectionsView, CollectionView, RecipeRestoreView,
+        RecipeParseView, StaplesView, CollectionsView, CollectionView, UsageView, RecipeRestoreView,
         RecipeView, RecipeRetryView, RecipePhotosView, RecipePhotoView, RecipeShoppingView, AhSearchView, RecipeAhView, RecipeAhPlanView, RecipeMediaView, RecipePdfView,
         RecipeDebugView, RecipeDebugRerunView, RecipeDebugApplyView,
     ):

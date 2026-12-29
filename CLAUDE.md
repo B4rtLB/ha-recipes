@@ -30,15 +30,16 @@ All in `custom_components/recipes/`. "Pure" files have no Home Assistant imports
 | Setup, services, API | `__init__.py`, `views.py` (`/api/recipes...`, webhook, media), `config_flow.py`, `const.py`; pure: `export.py` (`recipes.get`) |
 | Reading a recipe | `pipeline.py` (the queue), `sources.py` (links, web pages), `video.py`, `ai.py` (prompt, `normalize`); pure: `parser.py`, `amounts.py`, `faithful.py`, `method.py`, `moments.py`, `check.py`, `debuglog.py` |
 | Storage | `store.py` (one HA Store, media in `/media/recipes/`); pure: `locks.py` |
-| Features, all pure | `edit.py`, `pantry.py`, `week.py`, `cooked.py`, `collection.py`, `pdf.py` (needs Pillow) |
+| Features, all pure | `edit.py`, `pantry.py`, `week.py`, `cooked.py`, `collection.py`, `usage.py` (which functions are used), `pdf.py` (needs Pillow) |
 | Albert Heijn | `ah.py`; pure: `ah_products.py`, `ah_match.py`, `ah_look.py` |
-| The app | `frontend/`: `app.js`, `app.css`, `edit.js`, `edit.css`, `sw.js`, `index.html` (vanilla JS, no build step) |
+| The app | `frontend/`: `app.js`, `app.css`, `edit.js`, `edit.css`, `usage.js`, `sw.js`, `index.html` (vanilla JS, no build step) |
 
 Outside it: `shortcuts/build_shortcuts.py` (iOS shortcuts) and `dev/` (test Home Assistant with a fake AI, tests, notes).
 
 ## Rules that are easy to break
 
 - **A new recipe, item or step field** goes in the prompt **and** `normalize` (`ai.py`), and in `export.py` if `recipes.get` should return it.
+- **A new button, menu item, gesture or screen** gets a name in `usage.py` and `data-use` in its markup, or a test fails (`app.md`, "What gets used").
 - **The same rule in two places:** `stepTexts`, `scaleOriginal` and `formatQty` in `app.js` match `step_texts`, `scale_original` and the amounts in `pdf.py`; `dev/golden/amounts.json` runs against both. When the recipe page's look changes, keep `pdf.py` in step.
 - **AI answers must stay short:** over 3,000 tokens the whole reading fails. One line of JSON, no empty fields.
 - **The AI points, the code counts:** amounts, times in the video and numbers of packs are calculated in Python, never taken from the AI when they can be checked.
@@ -70,8 +71,8 @@ Every change:
 dev/.venv/bin/python dev/test_parser.py   # golden tests for parser, JSON-LD reference, source check, amounts in pdf.py (no running HA, but the package: use dev/.venv)
 node dev/test_amounts.js                  # the same amounts.json cases against app.js (no browser, no HA)
 python3 dev/e2e.py        # backend end to end (deletes all recipes in the dev instance)
-node dev/start_check.js   # service worker pruning, the saved list copy, GlassLight's filter (no HA needed)
-node dev/ui_check.js      # emulated iPhone 15 Pro + a wide screen: buttons, sheets, settings, filters, video, developer view; screenshots in dev/shots/
+node dev/start_check.js   # service worker pruning, the saved list copy, GlassLight's filter, usage counts in batches (no HA needed)
+node dev/ui_check.js      # emulated iPhone 15 Pro + a wide screen: buttons, sheets, settings, filters, video, developer view, usage counts (ui_usage.js, also on its own); screenshots in dev/shots/
 ```
 
 Restart `dev/run.sh` after Python changes. Frontend changes only need a reload, but the asset version (`?v=`) is computed at startup, so restart to be sure. Look at the screenshots: visual changes are judged by eye. The fake AI (`dev/fake_ai`) always returns the same "Test Dish"; real extraction quality can only be checked on Bart's Home Assistant.

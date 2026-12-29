@@ -1102,6 +1102,120 @@ def ah_store_cases():
         yield f"ah list: {name}", got.get(name), value
 
 
+def usage_cases():
+    """Counting which functions are used (usage.py), and its Store."""
+    usage = pure_package("usage")
+    now = date(2026, 6, 20)
+    fresh = lambda: usage.load(None, now)
+    body = lambda days, bid="batch0001": {"id": bid, "days": days}
+
+    def refused(value):
+        try:
+            usage.read_batch(value, now)
+        except ValueError:
+            return True
+        return False
+
+    one = {"2026-06-20": {"phone": {"recipe.week": 2}, "wide": {"recipe.week": 1, "video.pull": 1}}}
+    yield "usage: a batch", usage.read_batch(body(one), now), ("batch0001", {"2026-06-20": {"recipe.week": [2, 1], "video.pull": [0, 1]}}, 0)
+    yield "usage: unknown names are left out", usage.read_batch(body({"2026-06-20": {"phone": {"Chicken curry": 1, "recipe.week": 1}}}), now)[1:], ({"2026-06-20": {"recipe.week": [1, 0]}}, 1)
+    yield "usage: only days in the window", list(usage.read_batch(body({d: {"phone": {"app.open": 1}} for d in ("2026-06-22", "2026-06-21", "2026-04-21", "2026-04-20")}), now)[1]), ["2026-06-21", "2026-04-21"]
+    side = lambda counts, name="phone": body({"2026-06-20": {name: counts}})
+    bad = [None, [], {}, {"id": "batch0001"}, {**body({}), "user": "x"}, body({}, "short"), body({}, "Not An Id!"), body({}, 12345678), body([]), body({"20260620": {}}), body({"x": {}}),
+           body({"2026-06-20": []}), side({}, "tablet"), side([]), *(side({"app.open": n}) for n in (0, -1, 1.5, True, "1", None, usage.MAX_COUNT + 1)),
+           body({(now - timedelta(days=i)).isoformat(): {} for i in range(usage.MAX_DAYS + 1)})]
+    yield "usage: anything else is refused", [refused(b) for b in bad], [True] * len(bad)
+
+    data = fresh()
+    count = lambda bid, day, counts, today=now: usage.add(data, bid, {day: counts}, today)
+    yield "usage: a batch sent twice counts once", [count("batch0001", "2026-06-20", {"recipe.week": [2, 1]}), count("batch0001", "2026-06-20", {"recipe.week": [2, 1]}), json.loads(json.dumps(data["days"]))], \
+        [True, False, {"2026-06-20": {"recipe.week": [2, 1]}}]
+    count("batch0002", "2026-06-10", {"recipe.week": [1, 0], "video.pull": [4, 0]})
+    yield "usage: last used is the latest day, in any order", dict(data["last"]), {"recipe.week": "2026-06-20", "video.pull": "2026-06-10"}
+
+    def shown(today):
+        view = usage.overview(data, today)
+        return {f["id"]: [f["counts"][p] for p in ("7", "30", "all")] + [f["last"]] for g in view["groups"] for f in g["functions"] if f["last"]}
+
+    yield "usage: per period", shown(now), {"recipe.week": [[2, 1], [3, 1], [3, 1], "2026-06-20"], "video.pull": [[0, 0], [4, 0], [4, 0], "2026-06-10"]}
+    yield "usage: 7 days are today and the six before", [shown(date(2026, 6, 26))["recipe.week"][0], shown(date(2026, 6, 27))["recipe.week"][0]], [[2, 1], [0, 0]]
+    view = usage.overview(data, now)
+    rows = [f for g in view["groups"] for f in g["functions"]]
+    yield "usage: never used is there too, as 0", [len(rows) == len(usage.NAMES), next(f for f in rows if f["id"] == "menu.pdf")["counts"]], [True, {"7": [0, 0], "30": [0, 0], "all": [0, 0]}]
+    later = date(2026, 10, 1)
+    count("batch0003", "2026-10-01", {"app.open": [1, 0]}, later)
+    yield "usage: old days are combined into months", [list(data["days"]), data["months"]], [["2026-10-01"], {"2026-06": {"recipe.week": [3, 1], "video.pull": [4, 0]}}]
+    yield "usage: and still count in All", shown(later)["recipe.week"], [[0, 0], [0, 0], [3, 1], "2026-06-20"]
+    for i in range(usage.MAX_BATCHES + 50):
+        usage.add(data, f"many{i:06}", {}, later)
+    yield "usage: only the last batch ids are kept", len(data["batches"]), usage.MAX_BATCHES
+    old = {**data, "since": {k: v for k, v in data["since"].items() if k != "menu.pdf"}}
+    view = usage.overview(usage.load(old, later), later)
+    yield "usage: a function added later counts from then", [view["since"], next(f for g in view["groups"] for f in g["functions"] if f["id"] == "menu.pdf")["since"]], ["2026-06-20", "2026-10-01"]
+    # ten years of using everything every day
+    big = fresh()
+    for i in range(3650):
+        day = now + timedelta(days=i)
+        usage.add(big, f"day{i:08}", {day.isoformat(): {n: [9, 9] for n in usage.NAMES}}, day)
+    yield "usage: small over the years", [len(big["days"]) <= usage.KEEP_DAYS + 1, len(json.dumps(big)) < 1_200_000], [True, True]
+
+    # the Store: one planned write for many batches, and a write when the integration stops
+    sys.path.insert(0, str(ROOT.parent.parent))
+    from custom_components.recipes import store  # noqa: PLC0415
+
+    disk, planned = {}, []
+
+    class FakeStore:
+        def __init__(self, hass, version, key): disk.setdefault("key", key)
+        async def async_load(self): return json.loads(disk["data"]) if "data" in disk else None
+        async def async_save(self, value): disk["data"] = json.dumps(value)
+        def async_delay_save(self, value, delay): planned.append((value, delay))
+
+    async def scenario():
+        real, store.Store = store.Store, FakeStore
+        try:
+            log = store.UsageLog(None)
+            await log.async_load(now)
+            answers = [log.async_add(body(one, f"batch000{i}"), now) for i in (1, 1, 2)]
+            writes = len(planned)
+            disk["data"] = json.dumps(planned[0][0]())  # Home Assistant writes
+            log.async_add(body(one, "batch0003"), now)
+            again = len(planned)
+            await log.async_stop()
+            back = store.UsageLog(None)
+            await back.async_load(now)
+            repeated = back.async_add(body(one, "batch0003"), now)
+            return answers, writes, again, repeated, back._data["days"], len(planned)
+        finally:
+            store.Store = real
+
+    yield "usage: the Store", (disk, asyncio.run(scenario()))[1], (
+        [{"counted": True, "refused": 0}, {"counted": False, "refused": 0}, {"counted": True, "refused": 0}], 1, 2,
+        {"counted": False, "refused": 0}, {"2026-06-20": {"recipe.week": [6, 3], "video.pull": [0, 3]}}, 2)
+    yield "usage: its own file", disk["key"], "recipes.usage"
+
+
+def usage_name_cases():
+    """Every button in the app says what it counts as (data-use), and app and usage.py have the same names."""
+    names = pure_package("usage").NAMES
+    code = {f: (ROOT / "frontend" / f).read_text() for f in ("app.js", "edit.js")}
+    both = "\n".join([*code.values(), (ROOT / "frontend" / "usage.js").read_text()])
+    both = re.sub(r"(?m)^\s*//.*", "", both)  # an example in a comment counts nothing
+    for file, text in code.items():
+        # the first attribute of everything you can tap, so a missing one is easy to see and to find
+        bare = [f"{file}:{text.count(chr(10), 0, m.start()) + 1} {text[m.start():m.start() + 70]}"
+                for m in re.finditer(r'<(?:button|a|select|summary|li class="ing)\b(?! data-use=")(?=[\s>"])', text)]
+        yield f"usage: every button in {file} has a name (data-use)", bare, []
+    prefixes = "|".join(sorted({n.split(".")[0] for n in names}))
+    in_code = set(re.findall(rf'"\??((?:{prefixes})\.[a-z0-9-]+)"', both))
+    yield "usage: names in the app that are not in usage.py", sorted(in_code - names), []
+    yield "usage: names in usage.py that the app never counts", sorted(names - in_code), []
+    values = re.findall(r'data-use="([^"$]*)"', both)
+    yield "usage: only names, ?names and -", [v for v in values if v != "-" and v.removeprefix("?") not in names], []
+    counted = set(re.findall(r'(?<!data-use=)"([a-z]+\.[a-z0-9-]+)"', both))
+    yield "usage: a ?name is counted by its handler", sorted({v[1:] for v in values if v[0] == "?"} - counted), []
+
+
 def main():
     update = "--update" in sys.argv
     failed = total = 0
@@ -1123,7 +1237,7 @@ def main():
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     prep_cases()
     for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *method_cases(), *sound_cases(), *moment_cases(), *collection_cases(),
-                            *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases(), *export_cases(), *ah_cases(), *ah_look_cases(), *ah_store_cases()]:
+                            *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases(), *export_cases(), *ah_cases(), *ah_look_cases(), *ah_store_cases(), *usage_cases(), *usage_name_cases()]:
         total += 1
         if got != want:
             failed += 1

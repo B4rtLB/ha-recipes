@@ -6,7 +6,7 @@
 // accidental swipe back) does not lose it. Ingredients that were not touched are sent back as
 // they were; only changed lines are read again by the server's parser.
 window.RecipeEditor = (env) => {
-  const { $, $$, esc, I, api, toast, openSheet, store, secondsLabel, unitLabel, itemHTML } = env;
+  const { count, $, $$, esc, I, api, toast, openSheet, store, secondsLabel, unitLabel, itemHTML } = env;
   const LETTERS = "ABCDEFGH";
   const ICON_PASTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="5" y="4.5" width="14" height="16.5" rx="2.5"/><path d="M9 4.5V3h6v1.5"/></svg>';
 
@@ -74,7 +74,7 @@ window.RecipeEditor = (env) => {
 
   // ---------------------------------------------------------------- markup
 
-  const remove = `<button class="ed-del" data-del aria-label="Remove"><i></i></button>`;
+  const remove = `<button data-use="?edit.remove-step" class="ed-del" data-del aria-label="Remove"><i></i></button>`;
   const grab = `<span class="ed-grab" aria-label="Drag to reorder" role="button">≡</span>`;
   const reads = (it) => !it.line.trim() ? "Type it like you would write it: 200 g tofu, cubed"
     : it.read ? "Shows as " + itemHTML(it.read) : "Reading…";
@@ -83,13 +83,13 @@ window.RecipeEditor = (env) => {
       <div class="ed-reads">${reads(it)}</div></div>${grab}</div>`;
   const groupHTML = (g) => `<div class="ed-group" data-group="${g.k}">
       <div class="ed-ghead"><input value="${esc(g.name)}" placeholder="Section name (optional)" data-gname autocomplete="off" aria-label="Section name">
-        <button data-gmenu aria-label="Section options">${I.more}</button></div>
+        <button data-use="edit.section-menu" data-gmenu aria-label="Section options">${I.more}</button></div>
       <div class="ed-list" data-items>${g.items.map(itemRow).join("")}</div>
-      <button class="ed-add" data-act="additem">${I.plus}Add ingredient</button></div>`;
+      <button data-use="edit.add-ingredient" class="ed-add" data-act="additem">${I.plus}Add ingredient</button></div>`;
 
-  const timerChips = (s) => s.timers.map((t, i) => `<button class="ed-chip" data-timer="${i}">${I.timer}${esc(secondsLabel(t.seconds))}</button>`).join("");
-  const stepChips = (s) => `${timerChips(s)}<button class="ed-chip ghost" data-timer="new">+ Timer</button>
-      ${s.showTip || s.tip ? "" : '<button class="ed-chip ghost" data-act="addtip">+ Tip</button>'}<button class="ed-chip ghost" data-act="addalt">+ Alternative</button>`;
+  const timerChips = (s) => s.timers.map((t, i) => `<button data-use="?edit.timer-change" class="ed-chip" data-timer="${i}">${I.timer}${esc(secondsLabel(t.seconds))}</button>`).join("");
+  const stepChips = (s) => `${timerChips(s)}<button data-use="?edit.timer-add" class="ed-chip ghost" data-timer="new">+ Timer</button>
+      ${s.showTip || s.tip ? "" : '<button data-use="edit.add-tip" class="ed-chip ghost" data-act="addtip">+ Tip</button>'}<button data-use="edit.add-alternative" class="ed-chip ghost" data-act="addalt">+ Alternative</button>`;
   const stepRow = (s, number, many, first) => `<div class="ed-row" data-step="${s.k}">${remove}<span class="ed-n">${number}</span><div class="ed-main">
       ${many ? `<label class="ed-name"><span>Name on the switch</span><input value="${esc(s.label)}" data-label placeholder="e.g. ${first ? "Oven" : "Air fryer"}" autocomplete="off" enterkeyhint="done" aria-label="Name of alternative ${number}">${I.pen}</label>` : ""}
       <textarea rows="1" data-text placeholder="What happens in this step?" aria-label="Step ${number}">${esc(s.text)}</textarea>
@@ -99,33 +99,33 @@ window.RecipeEditor = (env) => {
     stepRow(s, (i + 1) + (b.length > 1 ? LETTERS[j % 8] : ""), b.length > 1, j === 0)).join("")}</div>`).join("");
 
   function html() {
-    return `<div class="ed-bar glass dense"><button class="ed-pill press" data-act="cancel">Cancel</button><b>Edit recipe</b><button class="ed-pill go press" data-act="done">Done</button></div>
+    return `<div class="ed-bar glass dense"><button data-use="?edit.cancel" class="ed-pill press" data-act="cancel">Cancel</button><b>Edit recipe</b><button data-use="?edit.done" class="ed-pill go press" data-act="done">Done</button></div>
       <div class="ed-body">
         <div class="ed-lbl">Title</div><input class="field" data-title value="${esc(draft.title)}" aria-label="Title" autocomplete="off">
-        <div class="ed-serv"><span>Amounts are for</span><div class="stepper glass"><button class="press" data-serv="-1" aria-label="Fewer servings">${I.minus}</button>
-          <span id="ed-serv">${servingsLabel()}</span><button class="press" data-serv="1" aria-label="More servings">${I.plus}</button></div></div>
+        <div class="ed-serv"><span>Amounts are for</span><div class="stepper glass"><button data-use="edit.servings" data-run class="press" data-serv="-1" aria-label="Fewer servings">${I.minus}</button>
+          <span id="ed-serv">${servingsLabel()}</span><button data-use="edit.servings" data-run class="press" data-serv="1" aria-label="More servings">${I.plus}</button></div></div>
         <h2>Ingredients</h2>
         <div id="ed-groups">${draft.groups.map(groupHTML).join("")}</div>
-        <div class="ed-more">${pasteSectionButton()}<button class="ed-add" data-act="addgroup">${I.plus}Add section</button>
-          <button class="ed-add" data-act="copy">${I.copy}Copy from another recipe</button></div>
+        <div class="ed-more">${pasteSectionButton()}<button data-use="edit.add-section" class="ed-add" data-act="addgroup">${I.plus}Add section</button>
+          <button data-use="edit.copy-from" class="ed-add" data-act="copy">${I.copy}Copy from another recipe</button></div>
         <h2>Steps</h2>
         <div data-steps>${stepsHTML()}</div>
-        <button class="ed-add" data-act="addstep">${I.plus}Add step</button>
-        <button class="ed-add" data-act="copysteps">${I.copy}Copy steps</button>${pasteStepsButton()}
+        <button data-use="edit.add-step" class="ed-add" data-act="addstep">${I.plus}Add step</button>
+        <button data-use="?edit.steps-copy" class="ed-add" data-act="copysteps">${I.copy}Copy steps</button>${pasteStepsButton()}
         <h2>Tips</h2>
         <div class="ed-lbl">My tips</div><textarea class="field" rows="3" data-my aria-label="My tips">${esc(draft.myTips)}</textarea>
         <div class="ed-lbl">From the source</div><textarea class="field" rows="3" data-src aria-label="Tips from the source">${esc(draft.sourceTips)}</textarea>
       </div>
-      <div class="ed-undo" hidden><span></span><button>Undo</button></div>`;
+      <div class="ed-undo" hidden><span></span><button data-use="edit.undo">Undo</button></div>`;
   }
   const clipboard = () => store.get("clipboard", {});
   function pasteSectionButton() {
     const c = clipboard().section;
-    return c ? `<button class="ed-add" data-act="pastesection">${ICON_PASTE}Paste “${esc(c.name || c.title)}” (${c.items.length})</button>` : "";
+    return c ? `<button data-use="edit.section-paste" class="ed-add" data-act="pastesection">${ICON_PASTE}Paste “${esc(c.name || c.title)}” (${c.items.length})</button>` : "";
   }
   function pasteStepsButton() {
     const c = clipboard().steps;
-    return c ? `<button class="ed-add" data-act="pastesteps">${ICON_PASTE}Paste ${c.steps.length} step${c.steps.length === 1 ? "" : "s"} from ${esc(c.title)}</button>` : "";
+    return c ? `<button data-use="edit.steps-paste" class="ed-add" data-act="pastesteps">${ICON_PASTE}Paste ${c.steps.length} step${c.steps.length === 1 ? "" : "s"} from ${esc(c.title)}</button>` : "";
   }
   const servingsLabel = () => draft.servings ? `${draft.servings} serving${draft.servings === 1 ? "" : "s"}` : "– servings";
 
@@ -199,9 +199,9 @@ window.RecipeEditor = (env) => {
     const isNew = index === "new";
     let seconds = isNew ? 300 : step.timers[index].seconds;
     openSheet(`<h3>${isNew ? "Add timer" : "Change timer"}</h3>
-      <div class="ed-big"><button class="press" data-d="-1" aria-label="Less">−</button><strong></strong><button class="press" data-d="1" aria-label="More">+</button></div>
-      <div class="ed-presets">${[30, 60, 120, 300, 600, 900, 1200, 1800, 3600].map((s) => `<button class="ed-chip" data-p="${s}">${esc(secondsLabel(s))}</button>`).join("")}</div>
-      <div class="actions">${isNew ? "" : '<button class="btn danger press" data-rm>Remove</button>'}<button class="btn primary press" data-ok>${isNew ? "Add" : "Save"}</button></div>`,
+      <div class="ed-big"><button data-use="-" class="press" data-d="-1" aria-label="Less">−</button><strong></strong><button data-use="-" class="press" data-d="1" aria-label="More">+</button></div>
+      <div class="ed-presets">${[30, 60, 120, 300, 600, 900, 1200, 1800, 3600].map((s) => `<button data-use="-" class="ed-chip" data-p="${s}">${esc(secondsLabel(s))}</button>`).join("")}</div>
+      <div class="actions">${isNew ? "" : '<button data-use="edit.timer-remove" class="btn danger press" data-rm>Remove</button>'}<button data-use="?edit.timer-add" class="btn primary press" data-ok>${isNew ? "Add" : "Save"}</button></div>`,
     (sh, close) => {
       const show = () => { $("strong", sh).textContent = secondsLabel(seconds); };
       show();
@@ -216,6 +216,7 @@ window.RecipeEditor = (env) => {
       $("[data-ok]", sh).onclick = () => {
         if (isNew) { if (step.timers.length >= 6) return toast("Six timers is the most for one step"); step.timers.push({ seconds, label: null }); }
         else step.timers[index] = { ...step.timers[index], seconds };
+        count(isNew ? "edit.timer-add" : "edit.timer-change");
         done();
       };
       $("[data-rm]", sh)?.addEventListener("click", () => { step.timers.splice(index, 1); done(); });
@@ -225,11 +226,11 @@ window.RecipeEditor = (env) => {
   function groupSheet(group) {
     const i = draft.groups.indexOf(group), clip = clipboard().section;
     openSheet(`<div class="menu">
-      <button data-m="copy">${I.copy}Copy section</button>
-      ${clip ? `<button data-m="paste">${ICON_PASTE}Paste “${esc(clip.name || clip.title)}” below</button>` : ""}
-      ${i > 0 ? '<button data-m="up">↑&nbsp; Move section up</button>' : ""}
-      ${i < draft.groups.length - 1 ? '<button data-m="down">↓&nbsp; Move section down</button>' : ""}
-      <button data-m="del" class="danger">${I.trash}Delete section</button></div>`,
+      <button data-use="?edit.section-copy" data-m="copy">${I.copy}Copy section</button>
+      ${clip ? `<button data-use="edit.section-paste" data-m="paste">${ICON_PASTE}Paste “${esc(clip.name || clip.title)}” below</button>` : ""}
+      ${i > 0 ? '<button data-use="edit.section-move" data-m="up">↑&nbsp; Move section up</button>' : ""}
+      ${i < draft.groups.length - 1 ? '<button data-use="edit.section-move" data-m="down">↓&nbsp; Move section down</button>' : ""}
+      <button data-use="edit.section-delete" data-m="del" class="danger">${I.trash}Delete section</button></div>`,
     (sh, close) => $$("[data-m]", sh).forEach((b) => b.onclick = () => {
       const m = b.dataset.m;
       close();
@@ -266,6 +267,7 @@ window.RecipeEditor = (env) => {
     const items = group.items.filter((i) => i.line.trim()).map((i) => ({ line: i.line, it: i.was && i.line === lineOf(i.was) ? i.was : i.read }));
     if (!items.length) return toast("This section is empty");
     const name = group.name.trim();
+    count("edit.section-copy");
     putOnClipboard("section", { name, items }, [name, ...items.map((i) => i.line)].filter(Boolean).join("\n"), "Section copied");
   }
 
@@ -274,7 +276,7 @@ window.RecipeEditor = (env) => {
     const factor = draft.servings && servings ? draft.servings / servings : 1;
     if (factor === 1) return paste(1);
     openSheet(`<h3>Amounts</h3><p class="hint">This was written for ${servings} serving${servings === 1 ? "" : "s"}, this recipe is for ${draft.servings}.</p>
-      <div class="actions"><button class="btn plain press" data-f="1">Keep as written</button><button class="btn primary press" data-f="${factor}">Scale to ${draft.servings}</button></div>`,
+      <div class="actions"><button data-use="edit.keep-amounts" class="btn plain press" data-f="1">Keep as written</button><button data-use="edit.scale" class="btn primary press" data-f="${factor}">Scale to ${draft.servings}</button></div>`,
     (sh, close) => $$("[data-f]", sh).forEach((b) => b.onclick = () => { close(); paste(Number(b.dataset.f)); }));
   }
 
@@ -311,8 +313,8 @@ window.RecipeEditor = (env) => {
     if (!list.length) return toast("There are no steps to copy");
     const check = `<span class="check">${I.check}</span>`;
     openSheet(`<h3>Copy Steps</h3>
-      <ul class="ingredients ed-parts">${list.map((b, i) => `<li class="ing done" data-cs="${i}">${check}<span class="txt">${b.map((s) => esc(s.text)).join("<small>or</small>")}</span></li>`).join("")}</ul>
-      <div class="actions"><button class="btn plain press" data-all>None</button><button class="btn primary press" data-ok></button></div>`,
+      <ul class="ingredients ed-parts">${list.map((b, i) => `<li data-use="-" class="ing done" data-cs="${i}">${check}<span class="txt">${b.map((s) => esc(s.text)).join("<small>or</small>")}</span></li>`).join("")}</ul>
+      <div class="actions"><button data-use="-" class="btn plain press" data-all>None</button><button data-use="?edit.steps-copy" class="btn primary press" data-ok></button></div>`,
     (sh, close) => {
       const ok = $("[data-ok]", sh), all = $("[data-all]", sh);
       const count = () => {
@@ -330,6 +332,7 @@ window.RecipeEditor = (env) => {
           text: s.text, tip: s.tip, label: s.label, alt: i > 0, timers: s.timers, manual_timers: s.manual, auto: s.auto, uses: s.uses,
         })));
         close();
+        count("edit.steps-copy");
         putOnClipboard("steps", { steps }, steps.map((s) => s.text).join("\n\n"), `${chosen.length} step${chosen.length === 1 ? "" : "s"} copied`);
       };
     });
@@ -340,7 +343,7 @@ window.RecipeEditor = (env) => {
     const others = env.recipes().filter((r) => r.status === "ready" && r.id !== recipe.id);
     openSheet(`<h3>Copy from…</h3>
       <input class="field" type="search" placeholder="Search recipes" autocomplete="off" style="margin:8px 0">
-      <div>${others.map((r) => `<button class="ed-pick" data-id="${r.id}">${r.image_url ? `<img src="${esc(r.image_url)}" alt="" loading="lazy">` : "<span></span>"}<b>${esc(r.title || "Untitled")}</b></button>`).join("")
+      <div>${others.map((r) => `<button data-use="-" class="ed-pick" data-id="${r.id}">${r.image_url ? `<img src="${esc(r.image_url)}" alt="" loading="lazy">` : "<span></span>"}<b>${esc(r.title || "Untitled")}</b></button>`).join("")
         || '<p class="hint">No other recipes yet.</p>'}</div>`,
     (sh) => {
       $("input", sh).oninput = (e) => {
@@ -361,11 +364,11 @@ window.RecipeEditor = (env) => {
     const check = `<span class="check">${I.check}</span>`;
     openSheet(`<h3>${esc(source.title || "Recipe")}</h3><p class="hint">Tick what you want in “${esc(draft.title)}”.</p>
       ${groups.length ? `<div class="sub-h">Ingredients</div><ul class="ingredients ed-parts">${groups.map((g, i) =>
-        `<li class="ing" data-pg="${i}">${check}<span class="txt">${esc(g.name || "Ingredients")}<small>${esc(g.items.map((x) => x.name).join(", "))}</small></span></li>`).join("")}</ul>` : ""}
+        `<li data-use="-" class="ing" data-pg="${i}">${check}<span class="txt">${esc(g.name || "Ingredients")}<small>${esc(g.items.map((x) => x.name).join(", "))}</small></span></li>`).join("")}</ul>` : ""}
       ${stepBlocks.length ? `<div class="sub-h">Steps</div><ul class="ingredients ed-parts">${stepBlocks.map((b, i) =>
-        `<li class="ing" data-ps="${i}">${check}<span class="txt">${b.map((s) => esc(s.text)).join("<small>or</small>")}</span></li>`).join("")}</ul>` : ""}
-      ${factor !== 1 ? `<div class="sub-h">Amounts</div><div class="seg"><button class="on" data-sc="1">Scale to ${draft.servings} servings</button><button data-sc="0">Keep as written (${source.servings})</button></div>` : ""}
-      <div class="actions"><button class="btn primary press" data-ok disabled>Nothing selected</button></div>`,
+        `<li data-use="-" class="ing" data-ps="${i}">${check}<span class="txt">${b.map((s) => esc(s.text)).join("<small>or</small>")}</span></li>`).join("")}</ul>` : ""}
+      ${factor !== 1 ? `<div class="sub-h">Amounts</div><div class="seg"><button data-use="-" class="on" data-sc="1">Scale to ${draft.servings} servings</button><button data-use="-" data-sc="0">Keep as written (${source.servings})</button></div>` : ""}
+      <div class="actions"><button data-use="?edit.copy-from-done" class="btn primary press" data-ok disabled>Nothing selected</button></div>`,
     (sh, close) => {
       let scale = factor !== 1;
       const ok = $("[data-ok]", sh);
@@ -393,6 +396,7 @@ window.RecipeEditor = (env) => {
           added.push(step.k);
         }));
         close();
+        count("edit.copy-from-done");
         paint(); remember();
         setTimeout(() => flash(added), 450); // after the page is unpinned
         toast("Copied into this recipe");
@@ -413,6 +417,7 @@ window.RecipeEditor = (env) => {
   }
 
   function removeRow(row) {
+    count(row.dataset.item ? "edit.remove-ingredient" : "edit.remove-step");
     if (row.dataset.item) {
       const [group, item] = findItem(row.dataset.item);
       undoBar("Ingredient removed")(() => { group.items.splice(group.items.indexOf(item), 1); });
@@ -474,6 +479,7 @@ window.RecipeEditor = (env) => {
     if (act === "pastesteps") return pasteSteps();
     if (act === "cancel") {
       if (dirty() && !window.confirm("Discard your changes?")) return;
+      count("edit.cancel");
       forget();
       return env.onClose(recipe);
     }
@@ -508,7 +514,7 @@ window.RecipeEditor = (env) => {
     const t = e.target;
     if (t.dataset.line == null) return;
     const row = t.closest(".ed-row");
-    if (e.key === "Enter") { e.preventDefault(); addItem(t.closest("[data-group]"), row); }
+    if (e.key === "Enter") { e.preventDefault(); count("edit.next-ingredient"); addItem(t.closest("[data-group]"), row); }
     else if (e.key === "Backspace" && !t.value) {
       e.preventDefault();
       const prev = row.previousElementSibling;
@@ -530,6 +536,8 @@ window.RecipeEditor = (env) => {
     const isItem = !!row.dataset.item;
     const moving = isItem ? row : row.closest(".ed-block");
     moving.classList.add("ed-dragging");
+    const order = () => $$("[data-item], [data-step]", root).map((el) => `${el.closest("[data-group]")?.dataset.group} ${el.dataset.item || el.dataset.step}`).join();
+    const before = order();
     let y = e.clientY;
     const place = () => {
       const lists = isItem ? $$("[data-items]", root) : $$("[data-steps]", root);
@@ -552,6 +560,7 @@ window.RecipeEditor = (env) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
+      if (order() !== before) count(isItem ? "edit.move-ingredient" : "edit.move-step");
       if (isItem) {
         const all = new Map(draft.groups.flatMap((g) => g.items).map((i) => [i.k, i]));
         draft.groups.forEach((g) => { g.items = $$(`[data-group="${g.k}"] [data-item]`, root).map((el) => all.get(el.dataset.item)); });
@@ -563,13 +572,22 @@ window.RecipeEditor = (env) => {
     window.addEventListener("pointercancel", end);
   }
 
+  // Done, and which parts were changed (the servings are counted by their own buttons).
+  const PART_USE = { title: "edit.title", ingredient_groups: "edit.ingredients", steps: "edit.steps", my_notes: "edit.my-tips", source_notes: "edit.source-tips" };
+  function countChanges(body) {
+    const was = JSON.parse(initial);
+    count("edit.done");
+    for (const [part, name] of Object.entries(PART_USE)) if (JSON.stringify(body[part]) !== JSON.stringify(was[part])) count(name);
+  }
+
   async function save(button) {
     const body = payload(draft);
     if (!body.title) return toast("A recipe needs a title");
-    if (!dirty()) { forget(); return env.onClose(recipe); }
+    if (!dirty()) { count("edit.done"); forget(); return env.onClose(recipe); }
     button.disabled = true;
     try {
       const saved = await api("/" + recipe.id, { method: "PATCH", body: { ...body, base_updated: draft.base } });
+      countChanges(body);
       forget();
       env.onSaved(saved);
       toast("Saved");

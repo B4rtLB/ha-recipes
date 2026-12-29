@@ -1,6 +1,7 @@
 // Checks the start-up pieces that need no browser and no Home Assistant:
 //   - sw.js: a fresh list prunes cached pictures and recipe JSON of recipes that are gone
 //   - app.js: the saved list copy (ListCopy, applyList) and GlassLight's mutation filter
+//   - usage.js: batches of counts, a failed send, going to the background, another page
 // Run: node dev/start_check.js
 const fs = require("fs");
 const path = require("path");
@@ -150,9 +151,135 @@ function checkApp() {
   ok(ctx.glassy(el(["detail"], ["glass"])) === true, "glass: a page with glass inside counts");
 }
 
+// ------------------------------------------------------------------ usage.js
+async function checkUsage() {
+  const src = fs.readFileSync(path.join(FRONT, "usage.js"), "utf8");
+  const ls = new Map(), KEY = "recipes.use.";
+  let now = 1_000_000, answer = 200, access = "tok", posts = [], broken = false;
+  // a page of the app: its own timers and listeners, the same localStorage
+  const page = () => {
+    const timers = new Map(), on = {};
+    let n = 0;
+    const listen = (type, fn) => { (on[type] ||= []).push(fn); };
+    const localStorage = new Proxy({}, {
+      get: (_, k) => ({
+        getItem: (key) => (ls.has(key) ? ls.get(key) : null),
+        setItem: (key, v) => { if (broken) throw new Error("QuotaExceededError"); ls.set(key, String(v)); },
+        removeItem: (key) => ls.delete(key),
+      })[k],
+      ownKeys: () => [...ls.keys()],
+      getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }),
+    });
+    const document = { hidden: false, addEventListener: listen };
+    class FakeDate extends Date { static now() { return now; } }
+    const ctx = {
+      localStorage, document, window: { addEventListener: listen }, Math, JSON, Object, Map, Promise, AbortController, Date: FakeDate,
+      setTimeout: (fn, ms) => { timers.set(++n, { fn, at: now + ms }); return n; },
+      clearTimeout: (id) => timers.delete(id),
+      fetch: async (url, opts) => {
+        const body = JSON.parse(opts.body);
+        posts.push({ url, id: body.id, days: body.days, keepalive: opts.keepalive });
+        if (answer === "offline") throw new TypeError("Failed to fetch");
+        return { ok: answer < 300, status: answer };
+      },
+    };
+    vm.runInNewContext(src, ctx);
+    const usage = ctx.window.UsageCounter({ wide: () => ctx.wide, day: () => "2026-06-20", token: () => access });
+    const settle = () => new Promise((r) => setImmediate(r));
+    return {
+      ctx, usage, document,
+      async pass(ms) { now += ms; for (const [id, t] of [...timers]) if (t.at <= now) { timers.delete(id); t.fn(); } await settle(); },
+      async fire(type, e = {}) { for (const f of on[type] || []) f(e); await settle(); },
+      async hide(hidden) { document.hidden = hidden; await this.fire("visibilitychange"); },
+    };
+  };
+  const phone = (post) => JSON.stringify(post?.days["2026-06-20"]?.phone);
+  const kept = () => [...ls.keys()].filter((k) => k.startsWith(KEY)).length;
+  const sum = (list) => { const seen = new Map(list.map((p) => [p.id, p])); let n = 0; for (const p of seen.values()) n += p.days["2026-06-20"].phone["recipe.week"] || 0; return n; };
+
+  let p = page();
+  p.usage.count("recipe.week"); p.usage.count("recipe.week"); p.usage.count("video.play");
+  ok(!posts.length && !kept(), "usage: a tap writes and sends nothing at once");
+  await p.pass(1000);
+  ok(kept() === 1 && !posts.length, "usage: a second later they are kept on the phone");
+  await p.pass(59_000);
+  ok(posts.length === 1 && posts[0].url === "/api/recipes/usage" && phone(posts[0]) === '{"recipe.week":2,"video.play":1}' && !kept(), "usage: one batch a minute later, then nothing is kept");
+  await p.pass(10 * 60_000);
+  ok(posts.length === 1, "usage: nothing to count, nothing sent");
+  p.ctx.wide = true;
+  p.usage.start(); await p.usage.send(); posts.length = 1; // opening the app counts too
+  p.usage.count("recipe.servings", true); await p.pass(3000); p.usage.count("recipe.servings", true); await p.pass(4000); p.usage.count("recipe.servings", true);
+  await p.pass(6000); p.usage.count("recipe.servings", true);
+  await p.hide(true);
+  ok(posts.length === 2 && posts[1].keepalive && JSON.stringify(posts[1].days["2026-06-20"]) === '{"wide":{"recipe.servings":2}}', "usage: sent at once when the app goes to the background; taps in a row count once");
+  await p.hide(false);
+  await p.pass(60_000);
+  ok(posts.length === 2, "usage: back right away is not opening the app");
+  await p.hide(true); now += 6 * 60_000; await p.hide(false); await p.pass(60_000);
+  ok(posts.length === 3 && posts[2].days["2026-06-20"].wide["app.open"] === 1, "usage: back after a while is");
+
+  // offline, then the same batch again with the same id; new counts wait in another one
+  posts = []; answer = "offline"; p = page();
+  p.usage.count("recipe.week");
+  await p.pass(60_000);
+  p.usage.count("recipe.week"); p.usage.count("recipe.week");
+  await p.pass(1000);
+  ok(posts.length === 1 && kept() === 2, "usage: a failed batch stays, new counts go in the next");
+  answer = 200;
+  await p.pass(5 * 60_000);
+  ok(posts.length === 3 && posts[1].id === posts[0].id && phone(posts[1]) === phone(posts[0]) && sum(posts) === 3 && !kept(), "usage: sent again with the same id, nothing lost or double");
+  for (const [status, stays] of [[500, 1], [401, 1], [400, 0], [413, 0]]) {
+    answer = status; p = page(); p.usage.count("recipe.week"); await p.usage.send();
+    ok(kept() === stays, `usage: status ${status} ${stays ? "keeps the batch" : "lets it go"}`);
+    ls.clear();
+  }
+
+  // iOS stopped the page before it could send: the next one does
+  posts = []; answer = 200; p = page();
+  p.usage.count("recipe.week"); p.usage.count("recipe.week");
+  await p.pass(1000);
+  const next = page();
+  next.usage.count("recipe.week");
+  await next.usage.send();
+  ok(posts.length === 1 && sum(posts) === 1, "usage: a batch of a page that may be alive is left alone");
+  now += 3 * 60_000;
+  await next.usage.send();
+  ok(posts.length === 2 && sum(posts) === 3 && !kept(), "usage: an old one is sent by the next page");
+  p.usage.count("recipe.week"); // the first page was only frozen
+  await p.usage.send();
+  ok(new Set(posts.map((x) => x.id)).size === 3 && sum(posts) === 4, "usage: a page that wakes up goes on with a new batch");
+
+  posts = []; access = null; p = page();
+  p.usage.count("recipe.week"); await p.usage.send();
+  ok(!posts.length && kept() === 1, "usage: without a valid token nothing is sent, and no sign-in is asked");
+  access = "tok"; await p.usage.send();
+  ok(posts.length === 1 && !kept(), "usage: and later it is");
+  posts = []; broken = true; p = page();
+  p.usage.count("recipe.week"); await p.pass(1000); await p.pass(60_000);
+  ok(posts.length === 1, "usage: a full storage doesn't matter");
+  broken = false; ls.set(KEY + "x", "{not json"); p = page(); p.usage.count("recipe.week"); await p.usage.send();
+  ok(!kept(), "usage: a broken batch is cleared");
+
+  // the one listener: what a tap on an element counts as
+  posts = []; p = page(); p.usage.start(); p.ctx.wide = false;
+  const el = (use, { tag = "BUTTON", field = false, ...rest } = {}) => {
+    const self = { tagName: tag, dataset: { use }, disabled: false, matches: () => field, getAttribute: () => null, ...rest };
+    return { target: { closest: () => self } };
+  };
+  const click = (e, type = "click") => p.fire(type, { ...e, type });
+  await click(el("recipe.week"));
+  for (const e of [el("?menu.delete"), el("-"), el(""), el("menu.pdf", { disabled: true }), el("ah.open", { getAttribute: () => "true" }), el("settings.language", { field: true }),
+    el("dev.text", { tag: "SUMMARY", parentElement: { open: true } }), { target: {} }, { target: { closest: () => null } }]) await click(e);
+  await click(el("settings.language", { field: true }), "change");
+  await click(el("dev.text", { tag: "SUMMARY", parentElement: { open: false } }));
+  await p.usage.send();
+  ok(phone(posts[0]) === '{"app.open":1,"recipe.week":1,"settings.language":1,"dev.text":1}', `usage: which taps count ${phone(posts[0])}`);
+}
+
 (async () => {
   await checkServiceWorker();
   checkApp();
+  await checkUsage();
   console.log(failed ? `${failed} failed` : "all passed");
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

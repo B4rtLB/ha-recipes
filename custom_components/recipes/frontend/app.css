@@ -655,6 +655,17 @@ html.locked { min-height: calc(100% + env(safe-area-inset-top)); }
 .kv span:last-child { color: var(--label-2); text-align: right; word-break: break-all; }
 .sheet .sub-h { font-size: 13px; font-weight: 600; color: var(--label-2); text-transform: uppercase; letter-spacing: 0.04em; margin: 22px 4px 8px; }
 
+/* what gets used */
+.use-period { text-align: center; margin-top: 12px; }
+.use-list { margin-top: 14px; }
+.use-list h4 { font-size: 19px; font-weight: 700; margin: 30px 4px 0; }
+.use-list h4 + .use-row { margin-top: 4px; }
+.sheet .use-list .sub-h { margin-top: 18px; margin-bottom: 0; }
+.use-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 0.5px solid var(--sep); font-size: 15px; }
+.use-row small { display: block; color: var(--label-2); font-size: 13px; margin-top: 2px; }
+.use-row b { font-weight: 600; font-variant-numeric: tabular-nums; }
+#use-never .use-row { padding: 8px 4px; color: var(--label-2); border-bottom: 0; }
+
 /* settings: integration options */
 .opt { display: block; margin-top: 12px; }
 .opt > span { display: block; font-size: 15px; margin: 0 4px 6px; }

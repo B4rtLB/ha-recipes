@@ -21,6 +21,19 @@ Read this before changing anything in `frontend/`.
 - The Settings sheet (•••) shows the integration options to admins (AI Task, language, transcribe, speech-to-text, to-do list, notify). They are the same keys as the Home Assistant options flow (`const.py`) and are saved with `async_update_entry`; the processor uses them at once.
 - Developer view (admins): ••• on a recipe → Developer. Full screen on the phone, a sidebar next to the recipe from 1000px wide (on by default there, remembered per device). "Re-run AI only" uses the cached material with an extra instruction or an edited prompt, shows current next to new, and saves only on confirm.
 
+## What gets used
+
+Built Dec 2026 so Bart can see which functions can go and which deserve work. The app only shows numbers: it never hides or removes a function by itself.
+
+- **Every new button, menu item, gesture or screen gets a name** in `FEATURES` (`usage.py`, by screen, with the text for the overview) and is counted in the app under that name. In the markup, `data-use` is the first attribute of everything that can be tapped: `data-use="recipe.week"` counts a tap (a field: a change; a `<summary>`: opening it), `"?menu.delete"` is counted by its own handler once it really happens (after "Are you sure?", a chosen file, a valid form), `"-"` is not counted on purpose (ticks and choices inside a sheet, Try again). `data-run`: taps within 5 seconds of each other count once (+ and −). Gestures and screens call `Usage.count(name)` where they succeed; in `edit.js` it is `count`. `test_parser.py` fails for a button without `data-use`, a name that is missing on either side, and a `?name` nobody counts; `ui_check.js` checks everything that is drawn.
+- A renamed name starts again at 0; a removed one disappears from the overview.
+- Not a use: a scroll, a swipe or pull that comes back, a cancelled question, a disabled button, pausing the video, tapping a step that has no place in the video. "Open the app" is a start, or coming back after more than 5 minutes.
+- **Only names and numbers.** No recipe, search text, typed text, product or person: the server refuses names that are not in the list. The whole household together; phone (upright) and wide (`LANDSCAPE`) apart. Nothing leaves Home Assistant.
+- `usage.js` counts in memory, writes to localStorage a second later (`recipes.use.<batch id>`), and sends a batch a minute later or when the app goes to the background (`keepalive`, because iOS stops the page soon after). A batch that got no answer is sent again unchanged with the same id, and the server counts an id once. A batch left behind by a stopped page is sent by the next one, when it is over 2 minutes old. It does not use `api()`: counting must never ask for a new token or sign in. Everything in it fails silently.
+- The server (`UsageLog` in `store.py`) has its own Store, `recipes.usage`, written at most once in 5 minutes and when Home Assistant stops. Days older than 92 days are added up into months. A function added later has its own "counted since".
+- API: `POST /api/recipes/usage` {id, days: {"2026-03-08": {phone: {name: n}, wide: {…}}}}, any user; `GET` the overview, admins. Shown in Settings → **What gets used** (admins).
+- Only one person's use: possible, not built. The server knows who sends a batch, so a setting could leave out everybody but one user, still without storing names.
+
 ## iOS
 
 - iOS ignores `overflow: hidden` on the body in standalone mode. `ScrollLock` pins the body (`position: fixed` + negative top) while a sheet is open; code that reads `window.scrollY` must check `ScrollLock.on`.
