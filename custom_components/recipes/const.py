@@ -7,6 +7,8 @@ VERSION = "0.1.0"
 
 STORAGE_KEY = "recipes.recipes"
 STORAGE_VERSION = 1
+USAGE_KEY = "recipes.usage"  # which functions are used: its own Store, small and written often
+USAGE_SAVE_DELAY = 300  # seconds: at most one write in this time
 
 CONF_AI_TASK_ENTITY = "ai_task_entity"
 CONF_STT_ENTITY = "stt_entity"

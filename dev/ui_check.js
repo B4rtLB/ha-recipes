@@ -8,6 +8,7 @@ const BASE = process.env.HA_URL || `http://127.0.0.1:${process.env.HA_PORT || 81
 const refresh = JSON.parse(fs.readFileSync(path.join(__dirname, '.tokens.json'), 'utf8')).refresh_token;
 const out = path.join(__dirname, 'shots');
 fs.mkdirSync(out, { recursive: true });
+const usageCheck = require('./ui_usage');
 const fails = [];
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.push(m); };
 // The app draws its saved list first and refreshes it right after. Most checks change recipes
@@ -17,7 +18,10 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
 
 (async () => {
   const browser = await chromium.launch();
+  const unnamed = new Set(); // everything that can be tapped says what it counts as (usage.js), on every page of this run
+  const watchButtons = (c) => usageCheck.watchButtons(c, unnamed);
   const ctx = await browser.newContext({ ...devices['iPhone 15 Pro'], colorScheme: 'dark', baseURL: BASE });
+  await watchButtons(ctx);
   await ctx.addInitScript((r) => localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })), refresh);
   await ctx.addInitScript(freshList);
   const page = await ctx.newPage();
@@ -1209,6 +1213,7 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   const wide = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: 'dark', baseURL: BASE });
   await wide.addInitScript((r) => localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })), refresh);
   await wide.addInitScript(freshList);
+  await watchButtons(wide);
   const wp = await wide.newPage();
   wp.on('pageerror', (e) => errors.push(String(e)));
   await wp.goto('/recipes/');
@@ -1232,6 +1237,7 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   const plain = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', baseURL: BASE });
   await plain.addInitScript((r) => { localStorage.setItem('recipes.auth', JSON.stringify({ access: 'x', refresh: r, exp: 0 })); localStorage.setItem('recipes.dev', 'false'); }, refresh);
   await plain.addInitScript(freshList);
+  await watchButtons(plain);
   const lp = await plain.newPage();
   lp.on('pageerror', (e) => errors.push(String(e)));
   await lp.goto('/recipes/');
@@ -1382,6 +1388,10 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
     if (i === 0) await lp.screenshot({ path: path.join(out, '55-landscape-shuffle.png') });
     await lp.keyboard.press('ArrowRight');
   }
+
+  ok(unnamed.size === 0, `usage: every button says what it counts as ${[...unnamed].join(' ')}`);
+  for (const c of [ctx, wide, plain]) await c.close(); // or they send counts of their own meanwhile
+  await usageCheck.run({ browser, BASE, refresh, out, ok, errors });
 
   ok(errors.length === 0, `no page errors ${errors}`);
   await browser.close();

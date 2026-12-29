@@ -484,10 +484,28 @@ ok(kept_pictures == {str(garlic): photo("A"), "900013": photo("B")}, f"in their 
 ah_test(forget_pictures=True)
 req("PATCH", url, {"ingredient_groups": kept["ingredient_groups"], "servings": kept["servings"]})
 
+# which functions are used: only names from the list, only counts (usage.py)
+def usage_of(name):
+    view = req("GET", "/api/recipes/usage")[1]
+    return next(f for g in view["groups"] for f in g["functions"] if f["id"] == name)
+day, run = time.strftime("%Y-%m-%d"), uuid.uuid4().hex[:12]
+batch = lambda counts, i=1, side="phone": {"id": f"{run}{i}", "days": {day: {side: counts}}}
+before = usage_of("menu.pdf")["counts"]
+s, r, _ = req("POST", "/api/recipes/usage", batch({"menu.pdf": 2, "Weeknight Chicken Curry": 1})); ok(s == 200 and r == {"counted": True, "refused": 1}, f"usage counted, an unknown name refused {s} {r}")
+s, r, _ = req("POST", "/api/recipes/usage", batch({"menu.pdf": 2})); ok(s == 200 and r["counted"] is False, f"the same batch again counts once {r}")
+s, r, _ = req("POST", "/api/recipes/usage", batch({"menu.pdf": 1}, 2, "wide"), headers={"Authorization": "Bearer " + guest}, auth=False); ok(s == 200, f"anyone's use counts {s}")
+now = usage_of("menu.pdf")
+ok([now["counts"][p][i] - before[p][i] for p in ("7", "30", "all") for i in (0, 1)] == [2, 1] * 3 and now["last"], f"usage in the overview {now}")
+ok("Curry" not in json.dumps(req("GET", "/api/recipes/usage")[1]), "no recipe in the overview")
+ok(req("GET", "/api/recipes/usage", headers={"Authorization": "Bearer " + guest}, auth=False)[0] == 403, "the overview is for admins")
+ok(req("POST", "/api/recipes/usage", batch({"menu.pdf": 1}, 3), auth=False)[0] == 401, "usage: signed out")
+ok([req("POST", "/api/recipes/usage", b)[0] for b in ([], {}, batch({"menu.pdf": -1}, 4), batch({"menu.pdf": "x"}, 5), {"id": "x", "days": {}}, b"{nope")] == [400] * 6, "usage: bad batches refused")
+ok(req("POST", "/api/recipes/usage", {**batch({}, 6), "x": "y" * 70000})[0] == 413, "usage: too big refused")
+
 # app shell
 s, html, _ = req("GET", "/recipes/", auth=False, raw=True); ok(s == 200 and b"app.js?v=" in html and b"__VERSION__" not in html, "index served")
 s, js, h = req("GET", "/recipes/sw.js", auth=False, raw=True); ok(s == 200 and h.get("Service-Worker-Allowed") == "/recipes/", "sw headers")
-for name in ("app.css", "edit.css", "edit.js"):
+for name in ("app.css", "edit.css", "edit.js", "usage.js"):
     s, _, _ = req("GET", f"/recipes/static/{name}", auth=False, raw=True); ok(s == 200, f"static {name}")
 s, _, _ = req("GET", "/recipes/manifest.webmanifest", auth=False, raw=True); ok(s == 200, "manifest")
 s, _, _ = req("GET", "/api/recipes", auth=False); ok(s == 401, "api requires auth")

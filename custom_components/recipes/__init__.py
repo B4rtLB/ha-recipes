@@ -16,12 +16,13 @@ import voluptuous as vol
 
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.util import dt as dt_util
 
 from . import check, edit, export, sources
 from .ah import AhShopping
 from .const import CONF_WEBHOOK_ID, DOMAIN, OLD_EXTRACTION_MODE, URL_STATIC
 from .pipeline import RecipeProcessor, async_new_recipe_from_payload
-from .store import RecipeStore
+from .store import RecipeStore, UsageLog
 from .views import FRONTEND, handle_webhook, register_views
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ class RecipesData:
     processor: RecipeProcessor
     asset_version: str
     ah: AhShopping
+    usage: UsageLog
 
 
 def _asset_version() -> str:
@@ -269,8 +271,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     store = RecipeStore(hass)
     await store.async_load()
     processor = RecipeProcessor(hass, store, {**entry.data, **entry.options})
+    usage = UsageLog(hass)
+    await usage.async_load(dt_util.now().date())
     version = await hass.async_add_executor_job(_asset_version)
-    hass.data[DOMAIN] = RecipesData(entry, store, processor, version, AhShopping(hass, store, lambda: processor.options))
+    hass.data[DOMAIN] = RecipesData(entry, store, processor, version, AhShopping(hass, store, lambda: processor.options), usage)
 
     webhook.async_register(
         hass, DOMAIN, "Recipes share", entry.data[CONF_WEBHOOK_ID], handle_webhook,
@@ -293,5 +297,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if data:
         data.ah.stop()
         await data.processor.stop()
+        await data.usage.async_stop()
     return True
 
