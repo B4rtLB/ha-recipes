@@ -164,18 +164,18 @@ async function run({ browser, BASE, refresh, out, ok, errors }) {
   await p.waitForTimeout(700);
   await counted(p, 'video.play video.forward video.rewind video.pull video.full', 'the video: play, both holds, pull down, the button; not a pause or a short pull');
 
-  // shuffle: only a swipe that goes somewhere
+  // shuffle: only a swipe that goes somewhere (at 400: a video's time bar is just above 500)
   await p.tap('[data-act="back"]');
   await p.waitForSelector('.pl-card[data-pl="shuffle"]');
   await p.waitForTimeout(500);
   await p.tap('.pl-card[data-pl="shuffle"]');
   await p.waitForSelector('.detail.shuffling .title');
   await p.waitForTimeout(900);
-  await drag(300, 500, -50, 0);
+  await drag(300, 400, -50, 0);
   await p.waitForTimeout(400);
-  await drag(300, 500, -200, 0);
+  await drag(300, 400, -200, 0);
   await p.waitForTimeout(1300);
-  await drag(80, 500, 200, 0);
+  await drag(80, 400, 200, 0);
   await p.waitForTimeout(1300);
   await p.tap('[data-act="back"]');
   await p.waitForSelector('.library');
