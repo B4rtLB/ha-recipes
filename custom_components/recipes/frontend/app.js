@@ -1425,7 +1425,23 @@ function openAhProducts(sh, r, rows, factor, units) {
   const mine = new Map(); // packs set with the stepper, by product
   let data = null, listY = 0;
   const broken = new Set(); // pictures that did not load: their icon from now on
-  const tile = (icon, picture) => ahTile(icon, broken.has(picture) ? null : picture);
+  const photos = new Map(), wanted = new Set(); // links that came later, and the products asked for
+  const tile = (id, icon, picture) => { const url = picture || photos.get(id); return ahTile(icon, broken.has(url) ? null : url); };
+  // Pictures for the products on the screen that have none: asked after drawing, because the
+  // server may have to ask Albert Heijn. Only their tiles change; without an answer the icons stay.
+  async function addPhotos(products) {
+    const ids = products.filter(([id, , picture]) => !picture && !wanted.has(id)).map(([id]) => id).slice(0, 60);
+    if (!ids.length) return;
+    ids.forEach((id) => wanted.add(id));
+    let found;
+    try { found = (await api("/ah/photos", { method: "POST", body: { ids } })).photos; } catch { return; }
+    for (const [id, icon] of products) {
+      if (!found[id]) continue;
+      photos.set(id, found[id]);
+      $$(`[data-p="${id}"] .ah-tile:not(.photo), [data-id="${id}"] .ah-tile:not(.photo)`, box).forEach((t) => { t.outerHTML = tile(id, icon, null); });
+    }
+  }
+  const rowPhotos = (rows) => addPhotos(rows.map(([id, , , , icon, picture]) => [id, icon, picture]));
   // "error" does not bubble, so it is caught on the way down
   if (box._broken) box.removeEventListener("error", box._broken, true);
   box._broken = (e) => {
@@ -1482,7 +1498,7 @@ function openAhProducts(sh, r, rows, factor, units) {
     const row = (p) => {
       const why = [p.unsure ? "is this the right product?" : "", ...(mine.has(p.id) ? [] : p.check)].filter(Boolean);
       return `<li class="ah-item ${p.packs ? "" : "off"}" data-p="${p.id}">
-        <button class="ah-main" data-a="pick" aria-label="Change ${esc(p.name)}">${tile(p.icon, p.picture)}<span class="ah-txt"><b>${esc(p.name)}</b>
+        <button class="ah-main" data-a="pick" aria-label="Change ${esc(p.name)}">${tile(p.id, p.icon, p.picture)}<span class="ah-txt"><b>${esc(p.name)}</b>
           <span class="ah-sub">${[p.size, p.price == null ? "no price" : euro(p.price)].filter(Boolean).map(esc).join(" · ")}</span>
           ${p.lines.map((i) => `<span class="ah-for">${esc(lineText(i))}</span>`).join("")}
           ${why.length ? `<span class="ah-check"><b>Check</b> ${esc(why.join(" · "))}</span>` : ""}</span></button>
@@ -1521,6 +1537,7 @@ function openAhProducts(sh, r, rows, factor, units) {
       try { const res = await api(`/${r.id}/shopping`, { method: "POST", body: { items } }); toast(`Added ${res.added} to your list`); b.textContent = "Added to Home Assistant list"; }
       catch (err) { toast(err.message); b.disabled = false; }
     });
+    addPhotos(data.products.map((p) => [p.id, p.icon, p.picture]));
   }
 
   // Another product: the shortlist first, or search. The choice is remembered for the household.
@@ -1531,7 +1548,7 @@ function openAhProducts(sh, r, rows, factor, units) {
     const on = new Set(groups.keys());
     const short = [...new Map(lines.flatMap((i) => data.shortlists[i] || []).map((p) => [p[0], p])).values()];
     const back = () => { products(); sh.scrollTop = listY; };
-    const rowsHTML = (list, empty) => (list.length ? list.map(([id, name, size, price, icon, picture]) => `<button data-id="${id}" ${id === current ? 'aria-current="true"' : ""}>${tile(icon, picture)}<span class="ah-txt"><b>${esc(name)}</b><span class="ah-sub">${[size, price == null ? "no price" : euro(price)].filter(Boolean).map(esc).join(" · ")}</span></span>${id === current ? I.check : ""}</button>`).join("") : `<p class="hint">${empty}</p>`);
+    const rowsHTML = (list, empty) => (list.length ? list.map(([id, name, size, price, icon, picture]) => `<button data-id="${id}" ${id === current ? 'aria-current="true"' : ""}>${tile(id, icon, picture)}<span class="ah-txt"><b>${esc(name)}</b><span class="ah-sub">${[size, price == null ? "no price" : euro(price)].filter(Boolean).map(esc).join(" · ")}</span></span>${id === current ? I.check : ""}</button>`).join("") : `<p class="hint">${empty}</p>`);
     box.innerHTML = `${head("Choose a product")}
       ${groups.size > 1 ? `<p class="hint">Change it for</p><div class="ah-which">${[...groups].map(([key, is]) => `<button class="chip press on" data-key="${esc(key)}" aria-pressed="true">${esc(byLine.get(is[0]).it.name)}</button>`).join("")}</div>`
         : `<p class="hint">${lines.map((i) => esc(lineText(i))).join("<br>")}</p>`}
@@ -1548,6 +1565,7 @@ function openAhProducts(sh, r, rows, factor, units) {
       b.setAttribute("aria-pressed", now);
     });
     const field = $("#ah-q", box), results = $("#ah-results", box);
+    rowPhotos(short);
     let timer, asked = 0;
     field.oninput = () => {
       clearTimeout(timer);
@@ -1556,7 +1574,9 @@ function openAhProducts(sh, r, rows, factor, units) {
       timer = setTimeout(async () => {
         try {
           const res = await api("/ah/search", { method: "POST", body: { q } });
-          if (turn === asked && results.isConnected) results.innerHTML = rowsHTML(res.products, "Nothing found. Try a Dutch word.");
+          if (turn !== asked || !results.isConnected) return;
+          results.innerHTML = rowsHTML(res.products, "Nothing found. Try a Dutch word.");
+          setTimeout(() => { if (turn === asked && results.isConnected) rowPhotos(res.products); }, 700); // not for every letter typed
         } catch (err) { if (turn === asked) toast(err.message); }
       }, 250);
     };

@@ -676,6 +676,24 @@ class AhSearchView(HomeAssistantView):
             return self.json_message(str(err), HTTPStatus.BAD_GATEWAY)
 
 
+class AhPhotosView(HomeAssistantView):
+    """Pictures of the AH products on the screen. Slow the first time, so the app asks after drawing."""
+
+    url = URL_API + "/ah/photos"
+    name = "api:recipes:ah:photos"
+
+    async def post(self, request: web.Request) -> web.Response:
+        """Body: {"ids": [123, ...]}. Returns {"photos": {"123": link}}."""
+        body = await request.json()
+        try:
+            ids = body.get("ids") if isinstance(body, dict) else None
+            return self.json({"photos": await _data(request.app["hass"]).ah.async_photos(ids)})
+        except ValueError as err:
+            return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
+        except HomeAssistantError as err:
+            return self.json_message(str(err), HTTPStatus.BAD_GATEWAY)
+
+
 async def _ah_answer(view: HomeAssistantView, request: web.Request, recipe_id: str, work: Any) -> web.Response:
     recipe = _data(request.app["hass"]).store.recipes.get(recipe_id)
     if recipe is None:
@@ -979,7 +997,7 @@ def register_views(hass: HomeAssistant) -> None:
     for view in (
         AppIndexView, ServiceWorkerView, ManifestView, RecipesListView, SettingsView,
         RecipeParseView, StaplesView, CollectionsView, CollectionView, RecipeRestoreView,
-        RecipeView, RecipeRetryView, RecipePhotosView, RecipePhotoView, RecipeShoppingView, AhSearchView, RecipeAhView, RecipeAhPlanView, RecipeMediaView, RecipePdfView,
+        RecipeView, RecipeRetryView, RecipePhotosView, RecipePhotoView, RecipeShoppingView, AhSearchView, AhPhotosView, RecipeAhView, RecipeAhPlanView, RecipeMediaView, RecipePdfView,
         RecipeDebugView, RecipeDebugRerunView, RecipeDebugApplyView,
     ):
         hass.http.register_view(view())

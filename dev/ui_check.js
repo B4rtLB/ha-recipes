@@ -1000,7 +1000,7 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   await ctx.route(/ah\.nl/, (route) => { fails.push('ah.nl was opened'); route.abort(); });
   const fresh = await api_('', 'POST', { text: 'Noodle bowl is a test recipe with enough words to be read by the fake AI', force: true });
   for (let i = 0; i < 60 && (await api_('/' + fresh.id, 'GET')).status !== 'ready'; i++) await page.waitForTimeout(250);
-  await page.evaluate(() => fetch('/api/services/fake_ai/ah_test?return_response', { method: 'POST', body: '{"forget_matches": true, "forget_pictures": true}',
+  await page.evaluate(() => fetch('/api/services/fake_ai/ah_test?return_response', { method: 'POST', body: '{"forget_matches": true, "forget_pictures": true, "photos": {"900036": "FOUND", "900015": "FOUND2", "900032": "FOUND3"}}',
     headers: { Authorization: 'Bearer ' + JSON.parse(localStorage.getItem('recipes.auth')).access, 'Content-Type': 'application/json' } }));
   const L = (line) => ({ line });
   await api_('/' + fresh.id, 'PATCH', { title: 'Noodle bowl', servings: 4, ingredient_groups: [
@@ -1039,10 +1039,14 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   await page.click('#shop-ah');
   await page.waitForSelector('#ah .ah-item');
   const tops = () => page.$$eval('#ah .ah-item', (l) => l.map((x) => Math.round(x.getBoundingClientRect().top)).join());
+  // links Albert Heijn (a pretend one) gave after drawing: the tile fills in, nothing else changes
+  const found = page.locator('#ah .ah-item', { hasText: 'Verse noedels' }).locator('.ah-tile.photo img');
   const placed = await tops();
   const tileOf = (name) => page.locator('#ah .ah-item', { hasText: name }).first().locator('.ah-tile').evaluate((t) => ({
     photo: t.classList.contains('photo'), img: !!t.querySelector('img')?.naturalWidth, icon: getComputedStyle(t.querySelector('svg')).visibility, w: t.offsetWidth, h: t.offsetHeight }));
-  await page.waitForFunction(() => document.querySelectorAll('#ah .ah-tile img').length === 2); // the broken one is gone
+  await found.waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('#ah .ah-tile img').length === 3); // the broken one is gone
+  ok((await tops()) === placed && (await found.getAttribute('src')).includes('AHI_TEST_FOUND?'), 'AH: a photo found later fills its tile, nothing moves');
   // the stepper while a picture is still coming: packs and focus stay when it arrives
   const chicken = page.locator('#ah .ah-item', { hasText: 'Kipdijfilet' });
   const packs = async () => Number(await chicken.locator('.stepper span').textContent());
@@ -1077,6 +1081,8 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   // another product: shortlist, search, and it stays chosen
   await item('Kokosmelk').locator('.ah-main').click();
   await page.waitForSelector('#ah-results button');
+  await page.locator('#ah-results button', { hasText: 'light' }).locator('.ah-tile.photo').waitFor();
+  ok(true, 'AH: photos in the shortlist too');
   await shot('59-ah-4-choose');
   await page.fill('#ah-q', 'citroen');
   await page.waitForFunction(() => document.querySelector('#ah-results button b')?.textContent === 'Proef Citroen');
@@ -1112,7 +1118,7 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   await wp.screenshot({ path: path.join(out, '61-ah-landscape-list.png') });
   await wp.click('#shop-ah');
   await wp.waitForSelector('#ah .ah-item');
-  await wp.waitForFunction(() => document.querySelectorAll('#ah .ah-tile img').length === 1 && document.querySelector('#ah .ah-tile img').naturalWidth);
+  await wp.waitForFunction(() => document.querySelectorAll('#ah .ah-tile img').length === 3 && [...document.querySelectorAll('#ah .ah-tile img')].every((i) => i.naturalWidth));
   ok(await wp.$$eval('#ah .ah-tile', (l) => l.length > 5 && l.every((t) => t.offsetWidth === 60 && t.offsetHeight === 60)), 'AH: tiles on the wide screen');
   await wp.waitForTimeout(400);
   await wp.screenshot({ path: path.join(out, '62-ah-landscape-products.png') });

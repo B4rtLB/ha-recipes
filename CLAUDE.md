@@ -43,7 +43,7 @@ Outside it: `shortcuts/build_shortcuts.py` (iOS shortcuts) and `dev/` (test Home
 - **AI answers must stay short:** over 3,000 tokens the whole reading fails. One line of JSON, no empty fields.
 - **The AI points, the code counts:** amounts, times in the video and numbers of packs are calculated in Python, never taken from the AI when they can be checked.
 - **Never learn from the amount log automatically;** it is for review by hand.
-- **Albert Heijn:** the server never contacts ah.nl, tests never open the link, the app never says products were added, and there is no AH login or token.
+- **Albert Heijn:** the server asks AH only for links to product photos (anonymous token, products on the screen, each once; Bart's yes, Dec 2026), nothing else. No AH login or account, tests never contact AH or open the link, and the app never says products were added.
 - **Not an edit** (`updated` stays): This week, cooked, collections, "It's fine".
 - Don't bring back the weekly supermarket offers or the lean mode for local models (why: `shopping.md`, `reading.md`).
 

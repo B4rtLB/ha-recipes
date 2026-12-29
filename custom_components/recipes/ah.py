@@ -1,7 +1,8 @@
 """Albert Heijn: keeps the product list and saved matches, and turns a recipe into products.
 
-The rules are in ah_products.py and ah_match.py (pure). Nothing here ever contacts Albert Heijn:
-the products come from the public Checkjebon file, and the app opens the ah.nl link itself.
+The rules are in ah_products.py, ah_match.py and ah_look.py (pure). The products come from the public
+Checkjebon file, and the app opens the ah.nl link itself. Only AhPictures asks Albert Heijn
+something: the links to pictures of products that are on the screen. No login, no account.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+import json
 import logging
 import time
 from typing import TYPE_CHECKING, Any
@@ -30,7 +32,17 @@ _LOGGER = logging.getLogger(__name__)
 
 PRODUCTS_URL = "https://raw.githubusercontent.com/supermarkt/checkjebon/main/data/supermarkets.json"
 PRODUCTS_KEY = "recipes.ah_products"  # its own Store: a megabyte that can always be downloaded again
-PICTURES_KEY = "recipes.ah_pictures"  # yours: never touched by a product refresh
+PICTURES_KEY = "recipes.ah_pictures"  # never touched by a product refresh
+
+# The API of the AH app: undocumented, so it may change or stop at any time.
+TOKEN_URL = "https://api.ah.nl/mobile-auth/v1/auth/token/anonymous"
+PHOTOS_URL = "https://api.ah.nl/mobile-services/product/search/v2/products"
+PHOTOS_PER_CALL = 25
+PHOTOS_TIMEOUT = 15
+PHOTOS_MAX_BYTES = 5 * 1024 * 1024
+LINK_AGE = timedelta(days=180)  # then a link is asked again: packaging changes
+NO_PICTURE_AGE = timedelta(days=7)
+REFUSED_PAUSE = 24 * 3600
 MAX_AGE = timedelta(days=7)
 MAX_BYTES = 40 * 1024 * 1024
 TIMEOUT = 90
@@ -38,6 +50,7 @@ RETRY_AFTER = 600  # seconds between tries while an old copy is in use
 AI_TIMEOUT = 120
 POLL = 4  # a request waits this long for the answer, then the app asks again
 KEEP_RESULT = 60
+MAX_PHOTOS = 60  # per request of the app
 
 
 async def fetch(session: aiohttp.ClientSession, url: str, etag: str | None) -> tuple[bytes, str | None] | None:
@@ -126,32 +139,127 @@ class AhProducts:
         await self._store.async_save(self._data)
 
 
+class Refused(Exception):
+    """Albert Heijn does not want these requests (403 or 429)."""
+
+
 class AhPictures:
-    """The product pictures you imported: {"123": link}. Only links are kept, nothing is fetched."""
+    """Links to product pictures: yours (imported), else what Albert Heijn answered. Only links are
+    kept; the app loads the picture itself.
+
+    The lookup is a favour, never needed: a few products at a time, only ones shown in the app,
+    each asked once. When it fails it stays quiet for a while and the app shows icons.
+    """
 
     def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
         self._store: Store[dict[str, Any]] = Store(hass, 1, PICTURES_KEY)
         self._links: dict[str, str] | None = None
+        self._found: dict[str, dict[str, Any]] = {}  # {"123": {"url": link or None, "at": when}}
         self._lock = asyncio.Lock()
+        self._asking = asyncio.Lock()
+        self._token: tuple[str, float] | None = None  # in memory only
+        self._quiet_until = 0.0
 
     async def _load(self) -> dict[str, str]:
         if self._links is None:
-            self._links = (await self._store.async_load() or {}).get("pictures", {})
+            data = await self._store.async_load() or {}
+            self._found = data.get("found", {})
+            self._links = data.get("pictures", {})
         return self._links
 
     async def async_links(self) -> dict[str, str]:
-        """All saved links by product ID."""
+        """All links by product ID; yours come first."""
         async with self._lock:
-            return await self._load()
+            yours = await self._load()
+            return {**{key: f["url"] for key, f in self._found.items() if f["url"]}, **yours}
 
     async def async_set(self, pictures: Any) -> dict[str, int]:
         """Add links and remove the ones that are None. ValueError, and nothing saved, when one is wrong."""
         changes = ah_look.clean_pictures(pictures)
         async with self._lock:
             links, result = ah_look.merge(await self._load(), changes)
-            await self._store.async_save({"pictures": links})
+            await self._store.async_save({"pictures": links, "found": self._found})
             self._links = links
         return result
+
+    def _due(self, pid: int) -> bool:
+        """Not yours, and not asked (lately)."""
+        found = self._found.get(str(pid))
+        if str(pid) in (self._links or {}):
+            return False
+        if found is None:
+            return True
+        return datetime.now(UTC) - datetime.fromisoformat(found["at"]) > (LINK_AGE if found["url"] else NO_PICTURE_AGE)
+
+    async def async_lookup(self, pids: list[int]) -> dict[str, str]:
+        """The links of these products, after asking Albert Heijn for the ones we don't know yet."""
+        async with self._asking:  # one question at a time, also with two phones
+            await self.async_links()
+            due = [pid for pid in dict.fromkeys(pids) if self._due(pid)]
+            try:
+                for at in range(0, len(due), PHOTOS_PER_CALL):
+                    if time.monotonic() < self._quiet_until:
+                        break
+                    batch = due[at:at + PHOTOS_PER_CALL]
+                    answer = ah_look.read_pictures(await self._ask(batch), batch)
+                    await self._remember({pid: answer.get(pid) for pid in batch})
+            except Refused as err:
+                self._quiet_until = time.monotonic() + REFUSED_PAUSE
+                _LOGGER.warning("Albert Heijn refused the question for product pictures (%s); not asking again for a day", err)
+            except Exception as err:  # noqa: BLE001 - whatever it is, the app shows icons
+                self._quiet_until = time.monotonic() + RETRY_AFTER
+                _LOGGER.warning("No product pictures from Albert Heijn: %s", err or type(err).__name__)
+        links = await self.async_links()
+        return {str(pid): links[str(pid)] for pid in pids if str(pid) in links}
+
+    async def _remember(self, answer: dict[int, str | None]) -> None:
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        async with self._lock:
+            for pid, url in answer.items():
+                old = (self._found.get(str(pid)) or {}).get("url")
+                self._found[str(pid)] = {"url": url or old, "at": now}  # an old link is better than none
+            await self._store.async_save({"pictures": await self._load(), "found": self._found})
+
+    async def _ask(self, pids: list[int]) -> Any:
+        """One question to the API of the AH app, with an anonymous token (no account)."""
+        for again in (True, False):
+            headers = {"Authorization": f"Bearer {await self._async_token()}", "x-application": "AHWEBSHOP"}
+            status, answer = await self._request("GET", PHOTOS_URL, headers=headers, params=[("ids", str(pid)) for pid in pids])
+            if status != 401:
+                return answer
+            self._token = None  # expired early: one new one
+            if not again:
+                raise Refused("status 401")
+        return None
+
+    async def _async_token(self) -> str:
+        if self._token is None or time.monotonic() > self._token[1]:
+            status, answer = await self._request("POST", TOKEN_URL, json={"clientId": "appie-ios"})
+            token = answer.get("access_token") if isinstance(answer, dict) else None
+            if status == 401 or not isinstance(token, str) or not token:
+                raise Refused("no token")
+            seconds = answer.get("expires_in")
+            seconds = seconds if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else 600
+            self._token = (token, time.monotonic() + max(60, seconds - 60))
+        return self._token[0]
+
+    async def _request(self, method: str, url: str, **kwargs: Any) -> tuple[int, Any]:
+        session = async_get_clientsession(self.hass)
+        timeout = aiohttp.ClientTimeout(total=PHOTOS_TIMEOUT)
+        async with session.request(method, url, timeout=timeout, allow_redirects=False, **kwargs) as resp:
+            if resp.status in (403, 429):
+                raise Refused(f"status {resp.status}")
+            if resp.status == 401:
+                return 401, None
+            if resp.status != 200:
+                raise ValueError(f"status {resp.status}")
+            raw = await resp.content.read(PHOTOS_MAX_BYTES + 1)
+            while len(raw) <= PHOTOS_MAX_BYTES and (more := await resp.content.read(PHOTOS_MAX_BYTES)):
+                raw += more
+            if len(raw) > PHOTOS_MAX_BYTES:
+                raise ValueError("the answer is too big")
+            return 200, json.loads(raw)
 
 
 class AhShopping:
@@ -312,6 +420,13 @@ class AhShopping:
         found = await self.hass.async_add_executor_job(index.search, [text[:80]], 30)
         links = await self.pictures.async_links()
         return [self._row(index, pid, links) for pid in found]
+
+    async def async_photos(self, ids: Any) -> dict[str, str]:
+        """{"123": link} for products on the screen; the ones without a picture are left out."""
+        if not isinstance(ids, list) or len(ids) > MAX_PHOTOS or not all(type(pid) is int for pid in ids):
+            raise ValueError(f"Send at most {MAX_PHOTOS} product IDs")
+        index = await self.products.async_index()
+        return await self.pictures.async_lookup([pid for pid in ids if index.get(pid) is not None])
 
     @staticmethod
     def _row(index: ah_products.Index, pid: int, links: dict[str, str]) -> list[Any]:

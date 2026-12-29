@@ -466,6 +466,19 @@ ok(r["products"][0]["picture"] == photo("A") and r["shortlists"]["0"][0][4:] == 
 s, c, _ = plan({"lines": r["lines"], "choice": {"lines": [0], "product": garlic}}); ok(s == 200 and c["products"][0]["picture"] == photo("A"), "and after a choice")
 s, r, _ = req("POST", "/api/recipes/ah/search", {"q": "kokosmelk"}); ok({x[0]: x[5] for x in r["products"]}[900013] == photo("B"), "and in the search")
 time.sleep(1.5)
+# photos of the other products: asked at Albert Heijn (a pretend one) and kept, yours first
+def photos(ids, **kw): return req("POST", "/api/recipes/ah/photos", {"ids": ids}, **kw)
+ah_test(photos={"900001": "X", str(garlic): "Y"})
+s, r, _ = photos([900001, 900002, garlic, 5]); link = "https://static.ah.nl/dam/product/AHI_TEST_X?rendition=200"
+ok(s == 200 and r["photos"] == {"900001": link, str(garlic): photo("A")} and ah_test()["photos_asked"] == [["900001", "900002"]], f"photos asked for what is not known {s} {r}")
+s, r, _ = photos([900001, 900002]); ok(r["photos"] == {"900001": link} and len(ah_test()["photos_asked"]) == 1, "and only once, also when there is none")
+s, r, _ = req("POST", "/api/recipes/ah/search", {"q": "gele ui"}); ok({x[0]: x[5] for x in r["products"]}[900001] == link, "a found photo comes with the search")
+ok(pictures({})[1]["total"] == 2, "an import counts only yours")
+ah_test(status=500)
+s, r, _ = photos([900003, 900001]); ok(s == 200 and r["photos"] == {"900001": link}, f"Albert Heijn down: what we have {s}")
+ah_test(status=200); photos([900003]); ok(len(ah_test()["photos_asked"]) == 2, "and it is left alone for a while")
+ok([photos(x)[0] for x in (None, "x", ["1"], [True], [1.5], list(range(61)))] == [400] * 6 and photos([1], auth=False)[0] == 401, "bad photo requests refused")
+time.sleep(0.5)
 kept_pictures = json.loads((CONFIG / ".storage" / "recipes.ah_pictures").read_text())["data"]["pictures"]
 ok(kept_pictures == {str(garlic): photo("A"), "900013": photo("B")}, f"in their own Store {kept_pictures}")
 ah_test(forget_pictures=True)

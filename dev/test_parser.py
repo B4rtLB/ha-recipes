@@ -12,7 +12,7 @@ Also small checks of the other pure modules (edit.py, pdf.py, week.py).
 New fixtures: dev/make_golden.py turns a debug.json into a sanitized golden file.
 """
 
-import asyncio, importlib.util, json, pathlib, re, sys, types, zlib
+import asyncio, importlib.util, json, pathlib, re, sys, time, types, zlib
 from datetime import UTC, date, datetime, timedelta
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "custom_components" / "recipes"
@@ -992,6 +992,24 @@ def ah_look_cases():
     yield "ah pictures: added to what is there", look.merge(saved, {"2": "c", "3": "d", "1": None, "9": None}), ({"2": "c", "3": "d"}, {"saved": 2, "removed": 1, "total": 2})
     yield "ah pictures: the old ones are not touched", saved, {"1": "a", "2": "b"}
 
+    image = lambda w, name="A": {"url": f"{good}_{name}{w}", "width": w, "height": w}
+    row = lambda pid, *images, **kw: {"webshopId": pid, "images": list(images), **kw}
+    yield "ah photos: the size that fits", look.read_pictures([row(1, image(800), image(48), image(200), image(400)), row(2, image(48), image(80)), row(3)], [1, 2, 3]), \
+        {1: good + "_A200", 2: good + "_A80", 3: None}
+    yield "ah photos: in an object, other ID fields", look.read_pictures({"products": [{"id": "wi7", "images": [image(200)]}, {"productId": "8", "images": None}]}, [7, 8]), {7: good + "_A200", 8: None}
+    yield "ah photos: only products asked for, only good links", look.read_pictures(
+        [row(1, {"url": "https://example.com/x.jpg", "width": 200}, "x", {"url": None}), row(9, image(200)), "x", row(2, {"url": good})], [1, 2]), {1: None, 2: good}
+    yield "ah photos: nothing found", look.read_pictures([], [1]), {}
+
+    def unreadable(answer):
+        try:
+            return look.read_pictures(answer, [1])
+        except ValueError as err:
+            return str(err)
+
+    yield "ah photos: another answer is refused, with its fields", [unreadable(None), unreadable({"error": 1}), unreadable([{"sku": 1, "pics": []}])], \
+        ["no list of products in the answer"] * 2 + ["none of the products asked for in the answer, its fields: ['pics', 'sku']"]
+
     for icon, names in {
         "onion": ["Proef Knoflook", "Proef Gele uien", "Proef Gebakken uitjes"], "jar": ["Proef Knoflooksaus", "Proef Kokosmelk", "Proef Pindakaas", "Proef Miso pasta"], "soup": ["Proef Tomatensoep", "Proef Soep kip"],
         "bag": ["Proef Chips paprika", "Proef Tarwebloem"], "pepper": ["Proef Paprika rood", "Proef Rode peper"], "spice": ["Proef Zwarte peper", "Proef Komijn gemalen"],
@@ -1102,6 +1120,105 @@ def ah_store_cases():
         yield f"ah list: {name}", got.get(name), value
 
 
+def ah_photo_cases():
+    """Asking Albert Heijn for picture links (ah.AhPictures) against a local web server that pretends."""
+    from aiohttp import ClientSession, web  # noqa: PLC0415
+
+    sys.path.insert(0, str(ROOT.parent.parent))
+    from custom_components.recipes import ah  # noqa: PLC0415
+
+    disk, api = {}, {"status": 200, "tokens": 0, "good_from": 1, "asked": [], "body": None}
+    link = lambda pid: f"https://static.ah.nl/dam/product/AHI_TEST_{pid}"
+
+    class FakeStore:
+        def __init__(self, *args): pass
+        async def async_load(self): return json.loads(json.dumps(disk["data"])) if "data" in disk else None
+        async def async_save(self, data): disk["data"] = json.loads(json.dumps(data))
+
+    async def token(request):
+        api["tokens"] += 1
+        return web.json_response({"access_token": f"t{api['tokens']}", "expires_in": 7200})
+
+    async def products(request):
+        ids = [int(i) for i in request.query.getall("ids")]
+        api["asked"].append(ids)
+        if int(request.headers["Authorization"].removeprefix("Bearer t")) < api["good_from"]:
+            return web.Response(status=401)
+        if api["body"] is not None:
+            return web.Response(body=api["body"])
+        return web.json_response([{"webshopId": i, "images": [{"url": link(i), "width": 200}] if i < 100 else []} for i in ids], status=api["status"])
+
+    async def scenario():
+        out = {}
+        app = web.Application()
+        app.router.add_post("/token", token)
+        app.router.add_get("/products", products)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        base = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+        session = ClientSession()
+        old = (ah.Store, ah.async_get_clientsession, ah.TOKEN_URL, ah.PHOTOS_URL, ah.PHOTOS_MAX_BYTES)
+        ah.Store, ah.async_get_clientsession, ah.TOKEN_URL, ah.PHOTOS_URL = FakeStore, lambda hass: session, base + "/token", base + "/products"
+
+        async def look(shop, *pids):
+            api["asked"].clear()
+            return await shop.async_lookup(list(pids)), list(api["asked"])
+
+        def age(pid, days):
+            disk["data"]["found"][str(pid)]["at"] = (datetime.now(UTC) - timedelta(days=days)).isoformat()
+
+        try:
+            shop = ah.AhPictures(None)
+            await shop.async_set({"wi1": link("MINE")})
+            out["asks what is not known"] = await look(shop, 1, 2, 100, 2)
+            out["asks once, also without a picture"] = await look(shop, 2, 100)
+            shop = ah.AhPictures(None)
+            out["kept after a restart"] = await look(shop, 2, 100)
+            out["yours survive, in their own part"] = disk["data"]["pictures"], sorted(disk["data"]["found"])
+            out["yours replaces a found one"] = await shop.async_set({"wi2": link("MINE2")}), (await look(shop, 2))[0]
+            out["taking yours away brings back the found one"] = await shop.async_set({"wi2": None}), (await look(shop, 2))[0]
+            out["many: 25 at a time, one token"] = [len(x) for x in (await look(shop, *range(10, 70)))[1]], api["tokens"]
+            api["good_from"] = 3
+            out["an expired token is renewed once"] = await look(shop, 3), api["tokens"]
+            for pid, days in ((2, 200), (3, 100), (100, 8)):
+                age(pid, days)
+            shop = ah.AhPictures(None)
+            api["status"] = 500
+            out["old ones are asked again, a failure keeps them"] = await look(shop, 2, 3, 100)
+            out["and then it is quiet"] = await look(shop, 4)
+            api["status"] = 200
+            shop._quiet_until = 0
+            out["until later"] = await look(shop, 4)
+            for name, change in {"no JSON": {"body": b"<html>"}, "another shape": {"body": b'[{"sku": 5}]'}, "too big": {"body": b" " * 3000}, "refused": {"status": 403}, "too many": {"status": 429}, "a bad token": {"good_from": 99}}.items():
+                api.update({"status": 200, "body": None, "good_from": 1, **change})
+                ah.PHOTOS_MAX_BYTES = 2000
+                shop._quiet_until = 0
+                got, asked = await look(shop, 5)
+                out[f"nothing on {name}"] = got, len(asked), shop._quiet_until - time.monotonic() > 3600
+        finally:
+            ah.Store, ah.async_get_clientsession, ah.TOKEN_URL, ah.PHOTOS_URL, ah.PHOTOS_MAX_BYTES = old
+            await session.close()
+            await runner.cleanup()
+        return out
+
+    got = asyncio.run(scenario())
+    want = {
+        "asks what is not known": ({"1": link("MINE"), "2": link(2)}, [[2, 100]]), "asks once, also without a picture": ({"2": link(2)}, []),
+        "kept after a restart": ({"2": link(2)}, []), "yours survive, in their own part": ({"1": link("MINE")}, ["100", "2"]),
+        "yours replaces a found one": ({"saved": 1, "removed": 0, "total": 2}, {"2": link("MINE2")}),
+        "taking yours away brings back the found one": ({"saved": 0, "removed": 1, "total": 1}, {"2": link(2)}),
+        "many: 25 at a time, one token": ([25, 25, 10], 2), "an expired token is renewed once": (({"3": link(3)}, [[3], [3]]), 3),
+        "old ones are asked again, a failure keeps them": ({"2": link(2), "3": link(3)}, [[2, 100]]), "and then it is quiet": ({}, []),
+        "until later": ({"4": link(4)}, [[4]]),
+        "nothing on no JSON": ({}, 1, False), "nothing on another shape": ({}, 1, False), "nothing on too big": ({}, 1, False),
+        "nothing on refused": ({}, 1, True), "nothing on too many": ({}, 1, True), "nothing on a bad token": ({}, 2, True),
+    }
+    for name, value in want.items():
+        yield f"ah photos: {name}", got.get(name), value
+
+
 def main():
     update = "--update" in sys.argv
     failed = total = 0
@@ -1123,7 +1240,7 @@ def main():
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     prep_cases()
     for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *method_cases(), *sound_cases(), *moment_cases(), *collection_cases(),
-                            *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases(), *export_cases(), *ah_cases(), *ah_look_cases(), *ah_store_cases()]:
+                            *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases(), *export_cases(), *ah_cases(), *ah_look_cases(), *ah_store_cases(), *ah_photo_cases()]:
         total += 1
         if got != want:
             failed += 1

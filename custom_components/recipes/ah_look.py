@@ -1,7 +1,7 @@
 """How an Albert Heijn product looks in the app: your picture of it, or a line icon.
 
-Pure Python (tested in dev/test_parser.py). The pictures are links you imported yourself with
-``recipes.set_ah_pictures``; nothing here or in ah.py ever looks one up. A product without one
+Pure Python (tested in dev/test_parser.py). The pictures are links: the ones you imported with
+``recipes.set_ah_pictures``, else the ones ah.py asked Albert Heijn for. A product without one
 gets an icon chosen from its Dutch name (drawn in app.js, ``AH_ICONS``). In doubt it is the
 general one: a wrong icon is worse than a plain one.
 """
@@ -51,6 +51,37 @@ def merge(saved: dict[str, str], changes: dict[str, str | None]) -> tuple[dict[s
     new = {key: url for key, url in changes.items() if url is not None}
     out = {key: url for key, url in {**saved, **new}.items() if key not in gone}
     return out, {"saved": len(new), "removed": len(gone), "total": len(out)}
+
+
+# ------------------------------------------------------------------ links from Albert Heijn's answer
+
+WIDTH = 200  # sharp enough for a 60px tile on a phone
+
+
+def read_pictures(answer: Any, asked: list[int]) -> dict[int, str | None]:
+    """{product: link, or None when it has no picture} of the products asked for that are in the
+    answer. ValueError when the answer looks different from what we know. Every link has to pass
+    the same check as an imported one."""
+    rows = answer.get("products") if isinstance(answer, dict) else answer
+    if not isinstance(rows, list):
+        raise ValueError("no list of products in the answer")
+    out: dict[int, str | None] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        pid = next((row[k] for k in ("webshopId", "id", "productId") if row.get(k)), None)
+        pid = str(pid).removeprefix("wi")
+        if not re.fullmatch(r"[0-9]{1,9}", pid) or int(pid) not in asked:
+            continue
+        images = [i for i in row.get("images") or [] if isinstance(i, dict) and _good_url(i.get("url"))]
+        width = lambda i: i["width"] if isinstance(i.get("width"), (int, float)) else 0  # noqa: E731
+        big = [i for i in images if width(i) >= WIDTH]
+        best = min(big, key=width) if big else max(images, key=width, default=None)
+        out[int(pid)] = best["url"] if best else None
+    if rows and not out:
+        fields = sorted(rows[0]) if isinstance(rows[0], dict) else type(rows[0]).__name__
+        raise ValueError(f"none of the products asked for in the answer, its fields: {str(fields)[:300]}")
+    return out
 
 
 # ------------------------------------------------------------------ icons
