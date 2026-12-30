@@ -28,7 +28,7 @@ All in `custom_components/recipes/`. "Pure" files have no Home Assistant imports
 | Part | Files |
 |---|---|
 | Setup, services, API | `__init__.py`, `views.py` (`/api/recipes...`, webhook, media), `config_flow.py`, `const.py`; pure: `export.py` (`recipes.get`) |
-| Reading a recipe | `pipeline.py` (the queue), `sources.py` (links, web pages), `video.py`, `ai.py` (prompt, `normalize`); pure: `parser.py`, `amounts.py`, `faithful.py`, `method.py`, `moments.py`, `check.py`, `debuglog.py` |
+| Reading a recipe | `pipeline.py` (the queue), `sources.py` (links, web pages), `video.py`, `ai.py` (prompt, `normalize`); pure: `parser.py`, `amounts.py`, `faithful.py`, `method.py`, `moments.py`, `check.py`, `crosscheck.py`, `suggest.py`, `debuglog.py` |
 | Storage | `store.py` (one HA Store, media in `/media/recipes/`); pure: `locks.py` |
 | Features, all pure | `edit.py`, `pantry.py`, `week.py`, `cooked.py`, `collection.py`, `usage.py` (which functions are used), `pdf.py` (needs Pillow) |
 | Albert Heijn | `ah.py`; pure: `ah_products.py`, `ah_match.py`, `ah_look.py` |
@@ -72,7 +72,7 @@ dev/.venv/bin/python dev/test_parser.py   # golden tests for parser, JSON-LD ref
 node dev/test_amounts.js                  # the same amounts.json cases against app.js (no browser, no HA)
 python3 dev/e2e.py        # backend end to end (deletes all recipes in the dev instance)
 node dev/start_check.js   # service worker pruning, the saved list copy, GlassLight's filter, usage counts in batches (no HA needed)
-node dev/ui_check.js      # emulated iPhone 15 Pro + a wide screen: buttons, sheets, settings, filters, video, developer view, usage counts (ui_usage.js, also on its own); screenshots in dev/shots/
+node dev/ui_check.js      # emulated iPhone 15 Pro + a wide screen: buttons, sheets, settings, filters, video, developer view, usage counts (ui_usage.js) and guided fixing (ui_fix.js), both also on their own; screenshots in dev/shots/
 ```
 
 Restart `dev/run.sh` after Python changes. Frontend changes only need a reload, but the asset version (`?v=`) is computed at startup, so restart to be sure. Look at the screenshots: visual changes are judged by eye. The fake AI (`dev/fake_ai`) always returns the same "Test Dish"; real extraction quality can only be checked on Bart's Home Assistant.

@@ -1731,7 +1731,7 @@ function checkHTML(r) {
   if (!r.check?.length) return "";
   return `<div class="check-panel" id="checkpanel"><b>Check this</b>
     <ul>${r.check.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
-    <div class="row"><button data-use="recipe.check-edit" class="chip glass press" data-act="edit">Edit recipe</button>
+    <div class="row"><button data-use="recipe.check-fix" class="chip press go" data-act="fix">${r.to_fix > 1 ? `Fix ${r.to_fix} things` : "Fix it"}</button>
     <button data-use="recipe.check-ok" class="chip glass press" data-act="check-ok">It's fine</button></div></div>`;
 }
 
@@ -1856,6 +1856,15 @@ function bindDetail(r) {
   $('[data-act="shop"]')?.addEventListener("click", () => openShoppingSheet(r));
   $('[data-act="prep"]')?.addEventListener("click", () => openPrepSheet(r));
   $$('[data-act="edit"]').forEach((b) => b.onclick = () => editRecipe(r));
+  if ($('[data-act="fix"]')) {
+    // looked up ahead (it reads the saved source), so the first field can have the keyboard right after the tap
+    const data = { now: null, wait: api("/" + r.id + "/check") };
+    data.wait.then((d) => { data.now = d; }, () => {});
+    $('[data-act="fix"]').onclick = async () => {
+      if (!data.now) await data.wait.catch(() => { data.wait = api("/" + r.id + "/check"); }); // tried again after a failure
+      getEditor().fix(r, data);
+    };
+  }
   $('[data-act="check-ok"]')?.addEventListener("click", () => dismissCheck(r));
   $('[data-act="tips"]')?.addEventListener("click", () => openTipsSheet(r));
   $('[data-act="delete"]')?.addEventListener("click", () => removeRecipe(r, "recipe.delete"));
@@ -2526,15 +2535,12 @@ async function retry(r, use) {
 
 // ------------------------------------------------------------------ editing (edit.js)
 let editor = null;
-async function editRecipe(r, opts) {
-  let fresh;
-  try { fresh = await api("/" + r.id); } catch (err) { return toast(err.message); }
-  if (route().id !== r.id) return;
-  if (!state.recipes) await loadList().catch(() => {});
-  editor ||= window.RecipeEditor({
+function getEditor() {
+  return editor ||= window.RecipeEditor({
     count: Usage.count, $, $$, esc, I, api, toast, openSheet, store, secondsLabel, unitLabel, scaleOriginal,
     itemHTML: (it) => ingredientHTML(it),
     recipes: () => state.recipes || [],
+    openEditor: (recipe) => editRecipe(recipe),
     onClose: (recipe) => renderDetail(recipe.id),
     onSaved: (saved) => {
       store.set("servings." + saved.id, saved.servings); // the amounts are now for this many
@@ -2542,10 +2548,16 @@ async function editRecipe(r, opts) {
       renderDetail(saved.id, { data: saved });
     },
   });
+}
+async function editRecipe(r, opts) {
+  let fresh;
+  try { fresh = await api("/" + r.id); } catch (err) { return toast(err.message); }
+  if (route().id !== r.id) return;
+  if (!state.recipes) await loadList().catch(() => {});
   cleanupDetail(); // video, swipes and wake lock belong to the recipe page
   $("#sheet-root").innerHTML = "";
   ScrollLock.unlock();
-  editor.open(fresh, $("#app"), opts);
+  getEditor().open(fresh, $("#app"), opts);
 }
 
 function openTipsSheet(r) {

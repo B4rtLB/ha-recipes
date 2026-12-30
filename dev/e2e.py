@@ -349,12 +349,39 @@ s, r, _ = req("POST", "/api/recipes/staples", {"staples": [" " + name.upper(), "
 ok(name in req("GET", url)[1]["staple_names"], "recipe names its staples")
 s, _, _ = req("POST", "/api/recipes/staples", {"staples": "salt"}); ok(s == 400, f"bad staples refused {s}")
 s, r, _ = req("POST", "/api/recipes/staples", {"staples": None}); ok(s == 200 and r["staples"] == start, "back to the starting list")
+whole = {k: v for k, v in req("GET", url)[1].items() if k in ("title", "servings", "ingredient_groups", "steps")}
 # "Check this": no servings and a missing amount are flagged, "It's fine" is not an edit
-req("PATCH", url, {"servings": None, "ingredient_groups": [{"items": [{"line": "tofu"}, {"line": "salt to taste"}]}]})
+req("PATCH", url, {"servings": None, "ingredient_groups": [{"items": [{"line": "tofu"}, {"line": "salt to taste"}]}], "steps": [{"text": "Fry the tofu."}]})
 r = req("GET", url)[1]
 ok(r["check"] == ["No amount for tofu", "No number of servings"] and in_list()["check"] == r["check"], f"flagged {r['check']}")
 s, f_, _ = req("PATCH", url, {"check_ok": True}); ok(s == 200 and f_["check"] == [] and f_["updated"] == r["updated"] and "check_ok" not in f_ and in_list()["check"] == [], f"dismissed {s}")
 ok(req("PATCH", url, {"check_ok": "yes"})[0] == 400, "bad check_ok refused")
+
+# guided fixing: suggestions, an estimate only when asked, fine per problem, everything saved as one edit
+ck = url + "/check"
+s, r, _ = req("PATCH", url, {"servings": 4, "ingredient_groups": [{"items": [{"line": x} for x in ("red lentils", "smoked paprika", "12 tsp cumin", "2 onions", "300 g kale")]}],
+    "steps": [{"text": "Fry the onions with the cumin and paprika. Add the lentils."}, {"text": "Bake at 180 °C (400 °F)."}]})
+ok(s == 200 and r["to_fix"] == 5 and r["check"] == ["No amount for red lentils, smoked paprika", "12 tsp cumin is a lot", "No step uses kale", "Step 2: 180 °C and 400 °F are not the same"], f"new checks {r['check']} {r.get('to_fix')}")
+s, c, _ = req("GET", ck)
+fixes = {f["id"]: f for f in c["fixes"]}
+ok(s == 200 and c["updated"] == r["updated"] and list(fixes) == ["amount:red lentils", "amount:smoked paprika", "odd:12 tsp cumin", "unused:kale", "temperature:180 °c (400 °f)"], f"one by one {s} {list(fixes)}")
+ok(fixes["odd:12 tsp cumin"]["suggest"][0]["do"]["line"] == "½ tsp cumin" and not any(x["from"] == "estimate" for f in c["fixes"] for x in f["suggest"]), "suggested without the AI")
+s, est, _ = req("POST", ck, {}); ok(s == 200 and set(est["estimates"]) == {"amount:red lentils", "amount:smoked paprika", "unused:kale"}
+   and est["estimates"]["amount:red lentils"]["do"] == {"line": "150 g red lentils", "group": 0, "item": 0} and est["estimates"]["amount:red lentils"]["from"] == "estimate", f"estimated {s} {est}")
+ok(req("GET", url)[1]["updated"] == r["updated"], "looking and estimating changes nothing")
+s, f_, _ = req("PATCH", url, {"check_ok": ["amount:smoked paprika"]}); ok(s == 200 and f_["updated"] == r["updated"] and f_["to_fix"] == 4 and f_["check"][0] == "No amount for red lentils", f"fine for one {f_['check']}")
+ok([req("PATCH", url, {"check_ok": k})[0] for k in ([1], [""], {"a": 1}, False)] == [400] * 4, "bad keys refused")
+groups = json.loads(json.dumps(r["ingredient_groups"]))
+groups[0]["items"][0] = {"line": "200 g red lentils", "was": groups[0]["items"][0]}
+groups[0]["items"] += [{"line": "dill"}]
+edit_ = {"ingredient_groups": groups, "total_min": 95, "guided": True, "check_ok": ["unused:kale"]}
+ok(req("PATCH", url, {**edit_, "base_updated": "2020-01-01T00:00:00+00:00"})[0] == 409 and req("GET", url)[1]["to_fix"] == 4, "changed meanwhile: refused, and nothing is marked fine")
+s, f_, _ = req("PATCH", url, {**edit_, "base_updated": r["updated"]})
+ok(s == 200 and f_["check"] == ["12 tsp cumin is a lot", "Step 2: 180 °C and 400 °F are not the same"] and f_["total_min"] == 95 and f_["restore"] == "original", f"one edit; dill without an amount is not a new problem {s} {f_ if s != 200 else f_['check']}")
+ok(req("PATCH", url, {"total_min": "long"})[0] == 400 and req("GET", "/api/recipes/nope/check")[0] == 404 and req("POST", "/api/recipes/nope/check", {})[0] == 404, "bad requests refused")
+req("PATCH", url, {"title": "AI_FAILS stew", "ingredient_groups": [{"items": [{"line": "tempeh"}, {"line": "2 onions"}]}], "steps": [{"text": "Fry the tempeh and onions."}]})
+s, m, _ = req("POST", ck, {}); ok(s == 502 and "No estimate" in str(m), f"the AI fails: says so {s} {m}")
+req("PATCH", url, whole)  # as it was, for the checks after this and ui_check.js
 
 # your own collections: create, rename, members, delete keeps the recipes
 coll = "/api/recipes/collections"

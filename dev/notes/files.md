@@ -19,7 +19,9 @@ The short map is in `CLAUDE.md`. Paths are from the top of the repo.
 | `custom_components/recipes/amounts.py` | The AI's amounts read again by the parser, pure Python: `check` (per item, from the AI's `source_line`), `compare`, `flags` (tested in `test_parser.py`, `reread_cases`) |
 | `custom_components/recipes/method.py` | Does a text say how to cook it, pure Python: English + Dutch cooking verbs, `needs_listening` (transcribe the video?), `steps_made_up` (tested in `test_parser.py`) |
 | `custom_components/recipes/moments.py` | Where in the video a step is, pure Python: `word_times` (a time per word from the text and the loudness), `place` (the AI's `said` quotes → `step["clip"]`) (tested in `test_parser.py`, `moment_cases`) |
-| `custom_components/recipes/check.py` | The "Check this" flag, pure Python: `problems`, `open_problems`, `dismiss` (tested in `test_parser.py`) |
+| `custom_components/recipes/check.py` | The "Check this" flag, pure Python: `issues` (every problem with a key and where it is), `open_problems` (the texts), `to_fix` (for the guided fixing), `dismiss` (tested in `test_parser.py`) |
+| `custom_components/recipes/crosscheck.py` | The steps held against the ingredient list and themselves, pure Python: `findings` (tested in `test_parser.py`, `crosscheck_cases`, mostly what must not be flagged) |
+| `custom_components/recipes/suggest.py` | What a flagged thing could be instead, pure Python: `fixes` (from the saved source or the recipe), `estimate_prompt` / `estimates` (the AI's guess, only when asked) (tested in `suggest_cases`) |
 | `custom_components/recipes/faithful.py` | The reading held against a JSON-LD page, pure Python: `reference` (parsed lines, steps, times), `anchor` (the page's own times and servings win), `review` (problems and hints), `retry_note` (tested in `test_parser.py` and `dev/golden/faithful-*.json`) |
 | `custom_components/recipes/week.py` | The "This week" list, pure Python: add / remove / 7-day expiry (tested in `test_parser.py`) |
 | `custom_components/recipes/cooked.py` | The cooked log, pure Python: one date per day, undo, `times_cooked` / `last_cooked` (tested in `test_parser.py`) |

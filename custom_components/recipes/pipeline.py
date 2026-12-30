@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from . import ai, debuglog, edit, faithful, method, moments, sources, video
+from . import ai, debuglog, edit, faithful, method, moments, sources, suggest, video
 from .const import (
     CONF_AI_TASK_ENTITY,
     CONF_LANGUAGE,
@@ -454,6 +454,24 @@ class RecipeProcessor:
             return debuglog.unpack(data) if isinstance(data, dict) else None
 
         return await self.hass.async_add_executor_job(read)
+
+    async def fixes(self, recipe_id: str) -> list[dict[str, Any]]:
+        """What "Check this" flags with what it could be instead, looked up in the saved source (suggest.py)."""
+        debug = await self.read_debug(recipe_id)
+        recipe = self.store.recipes.get(recipe_id)  # deleted meanwhile: nothing to fix
+        return suggest.fixes(recipe, self.store.staples, suggest.sources_of(debug)) if recipe else []
+
+    async def estimate_fixes(self, recipe_id: str) -> dict[str, dict[str, Any]]:
+        """The AI's estimate for everything the source and the recipe don't settle. Nothing is saved."""
+        asked = [fix for fix in await self.fixes(recipe_id) if fix["estimate"]][:40]
+        if not asked:
+            return {}
+        entity_id = self.options.get(CONF_AI_TASK_ENTITY) or ai.default_ai_task_entity(self.hass)
+        if not entity_id:
+            raise ValueError("No AI Task entity found. Pick one in Settings.")
+        recipe = self.store.recipes[recipe_id]
+        prompt = suggest.estimate_prompt(recipe, asked)
+        return suggest.estimates(recipe, asked, await ai.run_ai_task(self.hass, entity_id, prompt, name="recipe estimate"))
 
     async def rerun_ai(
         self,

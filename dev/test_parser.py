@@ -460,7 +460,223 @@ def check_cases():
     r["ingredient_groups"][0]["items"][0]["qty"] = 200
     yield "stays gone when part is repaired", texts(r), []
     r["ingredient_groups"][0]["items"].append(item("tofu"))
-    yield "a new problem brings it back", texts(r), ["No amount for tofu", "No number of servings"]
+    yield "a new problem comes back alone: what was fine stays fine", texts(r), ["No amount for tofu"]
+    check.dismiss(r, [], ["amount:tofu"])
+    yield "fine for one problem", [texts(r), r["check_ok"]], [[], ["amount:rice", "servings", "amount:tofu"]]
+    many = recipe(item("rice"), item("beans"), servings=None)
+    check.dismiss(many, [], ["amount:rice"])
+    yield "the others stay", texts(many), ["No amount for beans", "No number of servings"]
+
+    def refused(value):
+        try:
+            return check.clean_keys(value) and False
+        except ValueError:
+            return True
+    yield "bad keys refused", [refused(v) for v in ("yes", [1], [""], ["x" * 1001], ["servings"])], [True, True, True, True, False]
+
+
+def crosscheck_cases():
+    """The steps against the ingredient list and against themselves (crosscheck.py). Mostly what must NOT be flagged."""
+    check = pure_package("check")
+    parse = pure_package("parser").parse_ingredient
+
+    def recipe(groups, *steps, servings=4, **more):
+        groups = groups if isinstance(groups, dict) else {None: groups}
+        return {"status": "ready", "servings": servings, "title": more.pop("title", "Dish"),
+                "steps": [s if isinstance(s, dict) else {"text": s} for s in steps],
+                "ingredient_groups": [{"name": n, "items": [parse(line) for line in lines]} for n, lines in groups.items()], **more}
+
+    def texts(r, staples=()):
+        return check.open_problems(r, list(staples))
+
+    base = ["200 g red lentils", "1 onion", "2 carrots", "400 ml coconut milk"]
+    cook = "Fry the onion and carrots, add the lentils and coconut milk and simmer for 20 minutes."
+    yield "all used", texts(recipe(base, cook)), []
+
+    # listed, but no step uses it
+    yield "an ingredient no step uses", texts(recipe([*base, "300 g kale", "1 can white beans"], cook)), ["No step uses kale, white beans"]
+    quiet = {
+        "plurals, both ways": (["2 tomatoes", "1 egg", "3 cherries", "200 g mushroom", "1 onion"], "Fry the tomato, eggs, cherry, mushrooms and onions."),
+        "British and American": (["1 aubergine", "2 courgettes", "10 g coriander", "4 spring onions", "200 g prawns"], "Grill the eggplant, zucchini, cilantro, scallions and shrimp."),
+        "pasta by its shape": (["400 g rigatoni", "2 onions", "200 g cream"], "Cook the pasta. Fry the onions and add the cream."),
+        "only half the name": (["2 tbsp Korean chili flakes", "500 g boneless chicken thighs", "1 tbsp dark soy sauce"], "Toss the chicken with the soy sauce and flakes."),
+        "all ingredients": ([*base, "1 tsp mustard"], "Put all the ingredients in a pot and simmer."),
+        "everything": ([*base, "100 g cheddar"], "Fry the onion and carrots. Layer everything in a dish."),
+        "the spices": ([*base, "2 tsp ground cumin", "1 tsp turmeric"], cook + " Stir in the spices."),
+        "the herbs": ([*base, "10 g parsley", "10 g mint"], cook + " Scatter the herbs on top."),
+        "the seeds": ([*base, "2 tbsp sesame seeds"], cook + " Finish with the seeds."),
+        "a section by its name": ({"Curry": base, "Spice mix": ["2 tsp cumin", "1 tsp paprika"]}, cook + " Add the spice mix."),
+        "a section by a word of it": ({None: base, "Tahini dressing": ["3 tbsp tahini", "1 lemon"]}, cook + " Drizzle with the dressing."),
+        "to serve and optional": ([*base, "100 g rice, to serve", "10 g dill, optional"], cook),
+        "a section to serve": ({"Curry": base, "To serve": ["200 g rice", "4 naan"]}, cook),
+        "salt, water and oil": ([*base, "1 tsp salt", "2 tbsp olive oil", "100 ml water"], cook),
+        "no amount wanted: something on the side": ([*base, "chili crisp for garnish"], cook),
+        "steps that name nothing": (base, "Mix.", "Cook until done."),
+        "Dutch": (["1 ui", "2 wortels", "400 ml kokosmelk", "200 g rode linzen"], "Snijd de ui en de wortel. Voeg de linzen en de kokosmelk toe."),
+        "Dutch, all of it": (["1 ui", "2 wortels", "200 g tofu"], "Doe alle ingrediënten in een kom en meng."),
+    }
+    for name, (items, *steps) in quiet.items():
+        yield f"used: {name}", texts(recipe(items, *steps)), []
+    linked = recipe([*base, "1 tbsp gochujang"], {"text": cook + " Stir in the red paste.", "uses": [{"as": "red paste", "group": None, "name": "gochujang"}]})
+    yield "used: linked by the reading", texts(linked), []
+    yield "used: in a tip", texts(recipe([*base, "1 lime"], {"text": cook, "tip": "Lime is nice with it."})), []
+    yield "your own staples", texts(recipe([*base, "1 tsp mustard"], cook), ["mustard"]), []
+
+    # used, but not in the list
+    yield "a step uses more than the list", texts(recipe(base, cook, "Stir in the tomato paste and 2 tbsp honey.")), \
+        ["Step 2 uses tomato paste, which is not in the list", "Step 2 uses honey, which is not in the list"]
+    yield "Dutch, not in the list", texts(recipe(["1 ui", "2 wortels"], "Bak de ui en de wortels met de knoflook.")), ["Step 1 uses knoflook, which is not in the list"]
+    for name, step in {
+        "to serve with": "Serve with rice and lemon.", "if you like": "Add some honey if you like.", "or": "Fry it in butter or ghee.", "such as": "Top with herbs such as dill.",
+        "a rice cooker": "Put it in the rice cooker.", "as thick as": "Whisk to the thickness of beaten egg.", "another word for it": "Pour in the coconut milk and the vegetables.",
+        "optional": "Optionally add feta.", "Dutch or": "Voeg wat boter of ghee toe.",
+    }.items():
+        yield f"not missing: {name}", texts(recipe(base, cook, step)), []
+
+    # amounts
+    yield "too many teaspoons", texts(recipe([*base, "12 tsp cumin"], cook + " Add the cumin.")), ["12 tsp cumin is a lot"]
+    yield "a pint of lemon juice", texts(recipe([*base, "0.5 l lemon juice"], cook + " Add the lemon juice.")), ["0.5 l lemon juice is a lot"]
+    yield "not odd", texts(recipe([*base, "4 tsp cumin", "6 tsp sugar", "5 tsp fresh thyme leaves", "2 tbsp paprika", "1 l stock"],
+                                  cook + " Add the cumin, sugar, thyme, paprika and stock.")), []
+    yield "a big pot may have more", texts(recipe([*base, "8 tsp cumin"], cook + " Add the cumin.", servings=16)), []
+    yield "a step uses more than there is", texts(recipe(["200 g flour", "2 eggs"], "Mix 300 g flour with the eggs.")), ["Step 1 uses 300 g flour, the list has 200 g"]
+    for name, items, step in (
+        ("part of it", ["200 g flour", "2 eggs"], "Mix 150 g flour with the eggs."),
+        ("the same in another unit", ["1 kg flour", "2 eggs"], "Mix 1000 g flour with the eggs."),
+        ("spoons and ml", ["30 ml soy sauce", "2 eggs"], "Beat the eggs with 2 tbsp soy sauce."),
+        ("can't compare", ["2 onions", "2 eggs"], "Fry 150 g onions, add the eggs."),
+        ("two of them together", ["100 g butter", "50 g butter", "2 eggs"], "Beat 150 g butter with the eggs."),
+        ("another thing", ["50 g butter", "400 g butter beans"], "Fry 400 g butter beans in the butter."),
+        ("staple without an amount", ["salt", "2 eggs"], "Beat the eggs with 1 tsp salt."),
+    ):
+        yield f"amount in a step: {name}", texts(recipe(items, step)), []
+
+    # the steps themselves
+    yield "°C and °F apart", texts(recipe(base, cook, "Bake at 180 °C (400 °F).")), ["Step 2: 180 °C and 400 °F are not the same"]
+    yield "°C and °F rounded", texts(recipe(base, cook, "Bake at 180 °C (350 °F), then at 220°C (425°F).", "Heat to 74 °C (165 °F).")), []
+    yield "too hot", texts(recipe(base, cook, "Bake at 400 °C.")), ["Step 2: 400 °C is too hot for an oven"]
+    yield "a pizza oven", texts(recipe(base, cook, "Bake at 250-300 °C.")), []
+    yield "stops in the middle", texts(recipe(base, cook, "Take the pan off the heat and")), ["Step 2 stops in the middle"]
+    yield "no full stop is fine", texts(recipe(base, cook, "Season to taste", "Serve hot 😋", "Enjoy (warm)")), []
+    yield "a timer that is not in the text", texts(recipe(base, {"text": cook, "timers": [{"seconds": 7200}]})), ["Step 1 has a timer of 2 h, the text says 20 min"]
+    for name, text, seconds in (("a range", "Fry the onion and carrots with the lentils and coconut milk for 8-10 minutes.", 600), ("your own", cook, 300), ("the sum", cook + " Rest 5 min.", 1500),
+                                ("no time in the text", "Fry the onion, carrots, lentils and coconut milk.", 300)):
+        yield f"timer: {name}", texts(recipe(base, {"text": text, "timers": [{"seconds": seconds}], "manual_timers": name == "your own"})), []
+    twice = "Cover the pan and let it simmer over low heat until the lentils are soft."
+    yield "a step twice", texts(recipe(base, cook, twice, twice)), ["Step 3 says the same as step 2"]
+    yield "alike, not the same", texts(recipe(base, cook, "Cover with a towel and let the dough rest for 30 minutes.", "Knead again, cover and let it rest for another 30 minutes.")), []
+    yield "a step longer than the total", texts(recipe(base, cook, "Leave it in the fridge for 4 hours.", total_min=50)), ["Step 2 alone takes 4 h, the recipe says 50 min in total"]
+    yield "the shortest way counts", texts(recipe(base, cook, "Leave it overnight, or 30 minutes in the freezer.", total_min=60)), []
+    yield "keeps for days", texts(recipe(base, cook, "It keeps 3 to 4 days in the fridge.", total_min=30)), []
+
+    yield "fine stays fine when a step moves", *((lambda r: (check.dismiss(r, []), r["steps"].insert(0, {"text": "Heat the oven."}), texts(r))[-1])(
+        recipe(["200 g flour", "2 eggs"], "Mix 300 g flour with the eggs. Bake at 180 °C (400 °F).")), [])
+    changed = {**recipe([*base, "300 g kale"], cook), "id": "one"}
+    first = texts(changed)
+    changed["steps"][0]["text"] += " Stir in the kale."
+    yield "worked out again after a change", [first, texts(changed)], [["No step uses kale"], []]
+
+
+def suggest_cases():
+    """What a flagged thing could be instead (suggest.py)."""
+    suggest, check, edit = pure_package("suggest"), pure_package("check"), pure_package("edit")
+    parse = pure_package("parser").parse_ingredient
+
+    def recipe(lines, *steps, servings=4, **more):
+        return {"status": "ready", "servings": servings, "title": "Stew", "steps": [{"text": s} for s in steps],
+                "ingredient_groups": [{"name": None, "items": [parse(line) for line in lines]}], **more}
+
+    def ideas(r, source=None, **debug):
+        return [[f["kind"], [(s["from"], s["do"]) for s in f["suggest"]]] for f in suggest.fixes(r, [], suggest.sources_of({"caption": source, **debug}))]
+
+    def amounts(name, text):
+        r = recipe([name, "2 onions", "1 tsp black pepper", "50 g butter"], "Mix.")
+        return [f["said"] for f in suggest.find_amounts(r, 0, 0, suggest.sources_of({"caption": text}))]
+
+    for name, text, want in (
+        ("red lentils", "Ingredients: 200 g red lentils, 2 onions", ["200 g"]),
+        ("red lentils", "2 onions 1 1/2 cups red lentils 1 tsp salt", ["1 1/2 cups"]),
+        ("red lentils", "onions, sliced1 1/2 cups red lentils1 tsp salt", ["1 1/2 cups"]),
+        ("red lentils", "Now add two cups of red lentils and stir", ["two cups"]),
+        ("red lentils", "Onions - 2 Red lentils - 200g Salt", ["200g"]),
+        ("rice", "Rice (1 cup)", ["1 cup"]),
+        ("rice", "Chili 3 tsp Rice - 1 cup", ["1 cup"]),
+        ("lentils", "¹⁄₂ cup lentils", ["1/2 cup"]),
+        ("eggs", "beat 3 eggs", ["3"]),
+        ("rode linzen", "200 gram rode linzen en 1 ui", ["200 gram"]),
+        ("red lentils", "Red lentils are great. Simmer 20 minutes.", []),
+        ("coconut", "400 ml coconut milk", []),
+        ("beans", "Serves 4 people. Beans!", []),
+        ("pepper", "1 tsp black pepper", []),
+        ("beans", "cook for 5 min beans first", []),
+    ):
+        yield f"amount in the source: {text}", amounts(name, text), want
+    servings = lambda text: [f["servings"] for f in suggest.find_servings(suggest.sources_of({"caption": text}))]
+    yield "servings in the source", [servings(t) for t in ("Serves 4!", "Dinner voor 2 personen", "Servings: 6", "12 porties", "Servings: unknown (est. 2)", "voor 20 minuten", "makes 200 g")], \
+        [[4], [2], [6], [12], [], [], []]
+    yield "a whole web page is no source", suggest.sources_of({"input_text": "<html>" + "x" * 50, "caption": "y" * 30000, "transcript": " "}), []
+
+    r = recipe(["red lentils", "2 onions"], "Fry the onions. Add 200 g lentils.")
+    yield "amount: from the source first, then the step", ideas(r, "250 g red lentils"), [["amount", [
+        ("source", {"line": "250 g red lentils", "group": 0, "item": 0}), ("recipe", {"line": "200 g red lentils", "group": 0, "item": 0})]]]
+    silent = suggest.fixes(recipe(["red lentils", "2 onions"], "Fry the onions and lentils."), [], [("The post", "Lentils! Comment STEW for the recipe")])[0]
+    yield "the source never says it", [silent["info"], silent["suggest"], silent["estimate"]], ["The post doesn't say how much.", [], True]
+    unsaved = suggest.fixes(recipe(["red lentils", "2 onions"], "Fry the onions and lentils."), [], [])[0]
+    yield "nothing saved to look in", unsaved["info"], "The source text is not saved, so it can't be looked up there."
+
+    pinch = recipe(["12 tsp cumin", "2 onions"], "Fry the onions with the cumin.")
+    yield "½ read as 12", ideas(pinch), [["odd_amount", [("recipe", {"line": "½ tsp cumin", "group": 0, "item": 0})]]]
+    yield "the source is right", ideas(pinch, "1/2 tsp cumin"), [["odd_amount", [("source", {"line": "1/2 tsp cumin", "group": 0, "item": 0})]]]
+    both = suggest.fixes(pinch, [], [("The post", "12 tsp cumin")])[0]
+    yield "the source has it wrong too", [both["info"], both["suggest"][0]["do"]["line"]], ["The post says “12 tsp cumin” too, so the mistake is probably there.", "½ tsp cumin"]
+
+    used = recipe(["200 g red lentils", "2 onions", "300 g kale"], "Fry the onions. Add the lentils.")
+    yield "a sentence of the source as a step", ideas(used, "300 g kale, chopped\nFry the onions. Add the lentils. Stir in the kale and cook until soft."), \
+        [["unused", [("source", {"newstep": "Stir in the kale and cook until soft."})]]]
+    yield "used but not listed: amount in the step", ideas(recipe(["2 onions"], "Fry the onions with 2 tbsp honey.")), [["unlisted", [("recipe", {"add": "2 tbsp honey", "group": 0})]]]
+    yield "used but not listed: no amount anywhere", ideas(recipe(["2 onions"], "Fry the onions with the honey.")), [["unlisted", [("recipe", {"add": "honey", "group": 0})]]]
+    yield "°F wins when the source says it", ideas(recipe(["2 onions"], "Bake the onions at 180 °C (400 °F)."), "bake at 400°F"), [["temperature", [
+        ("source", {"step": 0, "find": "180 °C (400 °F)", "put": "200 °C (400 °F)"}), ("recipe", {"step": 0, "find": "180 °C (400 °F)", "put": "180 °C (350 °F)"})]]]
+    yield "cut off: the source goes on", ideas(recipe(["2 onions"], "Fry the onions until golden and"), "Fry the onions until golden and sweet. Serve."), \
+        [["cut_off", [("source", {"step": 0, "find": "onions until golden and", "put": "onions until golden and sweet."})]]]
+    yield "total time", ideas(recipe(["2 onions"], "Fry the onions.", "Chill for 4 hours.", total_min=50)), [["total_time", [("recipe", {"total_min": 290})]]]
+    yield "step against list", ideas(recipe(["200 g flour", "2 eggs"], "Mix 300 g flour with the eggs.")), [["step_amount", [
+        ("recipe", {"line": "300 g flour", "group": 0, "item": 0}), ("recipe", {"step": 0, "find": "300 g", "put": "200 g"})]]]
+    told = recipe(["200 g flour", "2 eggs", "1 tsp salt"], "Mix the flour, eggs and salt.", source_check=["Missing: 50 g sugar", "Time missing: 25 min in “Bake”", "Amount changed: 250 g flour became 200 g"],
+                  amount_check=["salt: 1 tsp (AI read 5 g)"])
+    yield "what the reading reported", ideas(told), [["source", [("source", {"add": "50 g sugar", "group": 0})]], ["source", []],
+        ["source", [("source", {"line": "250 g flour", "group": 0, "item": 0})]], ["reread", [("recipe", {"line": "5 g salt", "group": 0, "item": 2})]]]
+    many = recipe(["200 g lentils", "2 onions", "1 carrot", "300 g kale", "100 g feta"], "Fry the onions, carrot and lentils.")
+    yield "unused ones go together, with all their keys", [(f["what"], f["keys"]) for f in suggest.fixes(many, [], [])], [("kale, feta", ["unused:kale", "unused:feta"])]
+    yield "every kind that can be flagged is one the sheet knows or tells", set(suggest._BUILD) >= {"amount", "servings", "odd_amount", "unused", "unlisted", "step_amount", "temperature", "timer", "cut_off", "double", "total_time"}, True
+
+    # the AI's estimate: asked in one go, checked before it is shown
+    ask = recipe(["red lentils", "smoked paprika", "2 onions", "300 g kale"], "Fry the onions with the paprika. Add the lentils and stock.", servings=None)
+    fixes = suggest.fixes(ask, [], [])
+    prompt = suggest.estimate_prompt(ask, fixes)
+    yield "estimate: the questions", prompt.split("QUESTIONS\n")[1], "1. How much red lentils?\n2. How much smoked paprika?\n3. How many servings?\n4. A step that uses: kale"
+    answer = lambda text: [(k, s["from"], s["do"]) for k, s in suggest.estimates(ask, fixes, text).items()]
+    yield "estimate: the answers", answer('```json\n{"1": [200, "g"], "2": [1.5, "tsp"], "3": 4, "4": "Stir in the kale and cook until soft."}\n```'), [
+        ("amount:red lentils", "estimate", {"line": "200 g red lentils", "group": 0, "item": 0}), ("amount:smoked paprika", "estimate", {"line": "1½ tsp smoked paprika", "group": 0, "item": 1}),
+        ("servings", "estimate", {"servings": 4}), ("unused:kale", "estimate", {"newstep": "Stir in the kale and cook until soft."})]
+    yield "estimate: nonsense is left out", answer('{"1": [200, "buckets"], "2": [12, "tsp"], "3": 400, "4": 5, "9": [1, "g"]}'), []
+    yield "estimate: no answer", [answer(t) for t in ("Sorry, no.", "[]", "{", '{"1": null}')], [[]] * 4
+
+    # saving from the guided flow
+    now = "2026-12-30T10:00:00+00:00"
+    read = recipe(["200 g flour"], "Mix.", total_min=20, tags=["Main", "Quick"], source_check=["Missing: 50 g sugar"])
+    changes = edit.clean_changes({"total_min": 290.0, "ingredient_groups": [{"items": [{"line": "250 g flour"}]}]})
+    guided, full = edit.mark_edit(read, changes, now, guided=True), edit.mark_edit(read, changes, now)
+    yield "guided: what is not dealt with stays flagged", ["source_check" in guided, full["source_check"]], [False, []]
+    yield "guided: an edit like any other", [guided["edited"], guided["versions"]["original"]["total_min"], guided["total_min"]], [now, 20, 290]
+    yield "longer than 30 minutes is not Quick", guided["tags"], ["Main"]
+
+    def refused(value):
+        try:
+            return edit.clean_changes({"total_min": value}) and False
+        except ValueError:
+            return True
+    yield "bad total time refused", [refused(v) for v in ("50", 0, -5, 10**6, None, 45)], [True, True, True, True, False, False]
 
 
 def method_cases():
@@ -1353,7 +1569,7 @@ def main():
         if update:
             path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     prep_cases()
-    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *method_cases(), *sound_cases(), *moment_cases(), *collection_cases(),
+    for label, got, want in [*edit_cases(), *read_cases(), *week_cases(), *cooked_cases(), *pantry_cases(), *check_cases(), *crosscheck_cases(), *suggest_cases(), *method_cases(), *sound_cases(), *moment_cases(), *collection_cases(),
                             *debuglog_cases(), *page_cases(), *payload_cases(), *lock_cases(), *reread_cases(), *export_cases(), *ah_cases(), *ah_look_cases(), *ah_store_cases(), *ah_photo_cases(), *usage_cases(), *usage_name_cases()]:
         total += 1
         if got != want:

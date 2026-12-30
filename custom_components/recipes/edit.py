@@ -20,7 +20,7 @@ from . import parser
 from .const import TAG_GROUPS
 
 # Changing one of these makes the recipe "edited" (your own tips do not).
-CONTENT_KEYS = ("title", "servings", "ingredient_groups", "steps", "source_notes")
+CONTENT_KEYS = ("title", "servings", "total_min", "ingredient_groups", "steps", "source_notes")
 SNAPSHOT_KEYS = (
     "title", "description", "servings", "servings_text", "prep_min", "cook_min", "total_min",
     "estimated", "tags", "ingredient_groups", "steps", "source_notes", "prep",
@@ -216,6 +216,11 @@ def clean_changes(body: dict[str, Any]) -> dict[str, Any]:
         if servings is not None and not 0 < servings <= 99:
             raise ValueError("servings must be 1 to 99")
         changes["servings"] = servings
+    if "total_min" in body:  # only the guided fixing changes it
+        total = _number(body["total_min"], "total_min")
+        if total is not None and not 0 < total <= MAX_SECONDS / 60:
+            raise ValueError("total_min must be 1 minute to 14 days")
+        changes["total_min"] = round(total) if total else None
     if "ingredient_groups" in body:
         changes["ingredient_groups"] = clean_groups(body["ingredient_groups"])
     if "steps" in body:
@@ -233,14 +238,18 @@ def snapshot(recipe: dict[str, Any]) -> dict[str, Any]:
     return {k: copy.deepcopy(recipe.get(k)) for k in SNAPSHOT_KEYS}
 
 
-def mark_edit(recipe: dict[str, Any], changes: dict[str, Any], now: str) -> dict[str, Any]:
-    """Add the version bookkeeping to an edit: the first real change keeps the original."""
+def mark_edit(recipe: dict[str, Any], changes: dict[str, Any], now: str, *, guided: bool = False) -> dict[str, Any]:
+    """Add the version bookkeeping to an edit: the first real change keeps the original.
+
+    ``guided``: made from "Check this", one problem at a time, so what the reading reported
+    stays open until that problem itself is dealt with.
+    """
     if "steps" in changes:
         changes = {**changes, "steps": own_clips(changes["steps"], recipe.get("steps") or [])}
     if all(k not in changes or (changes[k] or None) == (recipe.get(k) or None) for k in CONTENT_KEYS):
         return changes
     out = {**changes, "edited": now}
-    if any(k in changes and changes[k] != recipe.get(k) for k in ("ingredient_groups", "steps")):
+    if not guided and any(k in changes and changes[k] != recipe.get(k) for k in ("ingredient_groups", "steps")):
         out["source_check"] = []  # you have been through it: "Differs from the source" is about the read
         out["amount_check"] = []
         out["unheard"] = []
@@ -248,6 +257,8 @@ def mark_edit(recipe: dict[str, Any], changes: dict[str, Any], now: str) -> dict
             out["steps_check"] = False
     if "servings" in changes and changes["servings"] != recipe.get("servings"):
         out["servings_text"] = None  # "makes 12 cookies" no longer says what the amounts are for
+    if (changes.get("total_min") or 0) > 30 and "Quick" in (recipe.get("tags") or []):
+        out["tags"] = [t for t in changes.get("tags", recipe["tags"]) if t != "Quick"]  # Quick is 30 minutes at most
     if not recipe.get("edited"):
         out["versions"] = {**(recipe.get("versions") or {}), "original": snapshot(recipe)}
     return out

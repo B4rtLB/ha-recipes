@@ -9,6 +9,7 @@ const refresh = JSON.parse(fs.readFileSync(path.join(__dirname, '.tokens.json'),
 const out = path.join(__dirname, 'shots');
 fs.mkdirSync(out, { recursive: true });
 const usageCheck = require('./ui_usage');
+const fixCheck = require('./ui_fix');
 const fails = [];
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.push(m); };
 // The app draws its saved list first and refreshes it right after. Most checks change recipes
@@ -1391,6 +1392,7 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
 
   ok(unnamed.size === 0, `usage: every button says what it counts as ${[...unnamed].join(' ')}`);
   for (const c of [ctx, wide, plain]) await c.close(); // or they send counts of their own meanwhile
+  await fixCheck.run({ browser, BASE, refresh, out, ok, errors });
   await usageCheck.run({ browser, BASE, refresh, out, ok, errors });
 
   ok(errors.length === 0, `no page errors ${errors}`);

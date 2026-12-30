@@ -192,10 +192,10 @@ class RecipeStore:
             self._schedule_save()
 
     @callback
-    def async_dismiss_check(self, recipe_id: str) -> dict[str, Any]:
-        """"It's fine" on a flagged recipe. Not an edit: "updated" stays."""
+    def async_dismiss_check(self, recipe_id: str, keys: list[str] | None = None) -> dict[str, Any]:
+        """"It's fine" on a flagged recipe, or on some of its problems. Not an edit: "updated" stays."""
         recipe = self.recipes[recipe_id]
-        dismiss(recipe, self.staples)
+        dismiss(recipe, self.staples, keys)
         self._schedule_save()
         return recipe
 

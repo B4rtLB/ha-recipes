@@ -46,7 +46,7 @@ window.RecipeEditor = (env) => {
   // What Done sends; also used to see whether anything changed.
   function payload(d) {
     return {
-      title: d.title.trim(), servings: d.servings, my_notes: d.myTips.trim(), source_notes: d.sourceTips.trim(),
+      title: d.title.trim(), servings: d.servings, ...(d.total ? { total_min: d.total } : {}), my_notes: d.myTips.trim(), source_notes: d.sourceTips.trim(),
       ingredient_groups: d.groups.map((g) => ({
         name: g.name.trim() || null,
         items: g.items.filter((i) => i.line.trim()).map((i) => (i.was && i.line === lineOf(i.was) ? i.was : { line: i.line.trim(), was: i.was })),
@@ -594,10 +594,290 @@ window.RecipeEditor = (env) => {
     } catch (err) { button.disabled = false; toast(err.message); }
   }
 
+  // ---------------------------------------------------------------- guided fixing ("Check this")
+  // The flagged things of a recipe, one at a time in a sheet (suggest.py says what they are and
+  // what they could be). Every choice is kept as an action; the changes are made on a fresh draft
+  // when they are needed, so a choice can be changed afterwards. Saved at the end as one edit.
+
+  // What the reading reported stays flagged after a guided save, so it has to be ticked off itself.
+  const REPORTED = ["source", "reread", "steps_made_up", "unheard"];
+  const FIX_BLANK = " "; // in front of a name without amount, so "200 g" can be typed right away
+  let guide = null; // {r, list, at, did: {id: {do} | {fine} | {skip}}, guess: {id: suggestion}, asked}
+
+  const guideKey = (id) => "fix." + id;
+  const keepGuide = (g) => { if (Object.keys(g.did).length) store.set(guideKey(g.r.id), { base: g.r.updated, did: g.did, guess: g.guess }); else dropGuide(g); };
+  const dropGuide = (g) => { try { localStorage.removeItem("recipes." + guideKey(g.r.id)); } catch { /* ignore */ } };
+
+  // The recipe with the chosen changes, as the editor's own draft. `but`: leave one problem out.
+  function guidedDraft(g, but = null) {
+    const d = draftFrom(g.r);
+    if (!d.groups.length) d.groups.push({ k: key(), name: "", items: [] });
+    const items = d.groups.map((x) => [...x.items]), steps = [...d.steps]; // by their place in the recipe
+    const retype = (s, text) => { if (text === s.text) return; s.text = text; s.auto = !s.manual; };
+    for (const f of g.list) {
+      const a = f.id !== but && g.did[f.id]?.do;
+      if (!a) continue;
+      if (a.line != null) items[a.group][a.item].line = a.line;
+      else if (a.add) d.groups[a.group].items.push({ ...newItem(), line: a.add });
+      else if (a.newstep) d.steps.push({ ...newStep(), text: a.newstep, auto: true });
+      else if (a.servings) d.servings = a.servings;
+      else if (a.total_min) d.total = a.total_min;
+      else if (a.remove) {
+        const i = d.steps.indexOf(steps[a.step]);
+        if (!d.steps[i].alt && d.steps[i + 1]?.alt) d.steps[i + 1].alt = false;
+        d.steps.splice(i, 1);
+      } else if (a.timers) { steps[a.step].manual = false; steps[a.step].auto = true; }
+      else if (a.text != null) retype(steps[a.step], a.text);
+      else if (a.find) retype(steps[a.step], steps[a.step].text.replace(a.find, () => a.put));
+    }
+    d.items = items; d.places = steps;
+    return d;
+  }
+
+  const minutesText = (m) => secondsLabel(m * 60);
+  // [now, before] of a chosen change, for the last screen
+  function changeText(g, a) {
+    const before = draftFrom(g.r);
+    const step = a.step != null ? before.steps[a.step].text : "";
+    if (a.line != null) return [a.line || "Removed", lineOf(before.groups[a.group].items[a.item].was)];
+    if (a.add) return [a.add, "new in the list"];
+    if (a.newstep) return [a.newstep, "new step"];
+    if (a.servings) return [`${a.servings} servings`, g.r.servings ? `${g.r.servings} servings` : "no number"];
+    if (a.total_min) return [`${minutesText(a.total_min)} in total`, minutesText(g.r.total_min)];
+    if (a.remove) return [`Step ${a.step + 1} removed`, step];
+    if (a.timers) return [`Step ${a.step + 1}: timer from its text`, step];
+    if (a.find) return [`Step ${a.step + 1}: ${a.put}`, a.find];
+    return [`Step ${a.step + 1}: ${a.text}`, step];
+  }
+
+  // The sentence of a step a problem is about, with the words marked; the whole step without words.
+  function quoteHTML(g, q) {
+    const text = (g.r.steps[q.step] || {}).text || "";
+    const at = q.mark ? text.toLowerCase().indexOf(q.mark.toLowerCase()) : -1;
+    if (at < 0) return `<p class="fx-quote"><b>${q.step + 1}</b>${esc(text)}</p>`;
+    const from = Math.max(text.lastIndexOf(". ", at) + 2, 0) || 0, stop = text.indexOf(". ", at + q.mark.length);
+    const a = text.lastIndexOf(". ", at) < 0 ? 0 : from, b = stop < 0 ? text.length : stop + 1;
+    return `<p class="fx-quote"><b>${q.step + 1}</b>${a ? "… " : ""}${esc(text.slice(a, at))}<mark>${esc(text.slice(at, at + q.mark.length))}</mark>${esc(text.slice(at + q.mark.length, b))}${b < text.length ? " …" : ""}</p>`;
+  }
+
+  const TAB = { line: () => "Ingredient", add: () => "Add to the list", step: (f) => `Change step ${f.step + 1}`, newstep: () => "Add a step" };
+
+  function guideSheet(g) {
+    let field = null, start = "", tab = 0, reading = null;
+    const f = () => g.list[g.at];
+    env.openSheet(`<div id="fx"><div class="fx-wait"><span class="spinner"></span></div></div>`, (sh, close) => {
+      const box = $("#fx", sh);
+
+      const valueOf = (x) => {
+        const chosen = g.did[f().id]?.do, d = guidedDraft(g, f().id);
+        if (x.type === "line") return chosen?.line ?? lineOf(d.items[x.group][x.item].was);
+        if (x.type === "add") return chosen?.add ?? x.value;
+        if (x.type === "step") return chosen?.text ?? d.places[x.step].text;
+        if (x.type === "newstep") return chosen?.newstep ?? "";
+        if (x.type === "servings") return String(chosen?.servings ?? "");
+        return String(chosen?.total_min ?? "");
+      };
+      // what the typed value does; null when nothing was typed or it is not valid
+      const typed = () => {
+        if (!field) return null;
+        const x = f().fields[tab], v = field.value.trim();
+        if (!v || v === start.trim()) return null;
+        if (x.type === "line") return { line: v, group: x.group, item: x.item };
+        if (x.type === "add") return { add: v, group: x.group };
+        if (x.type === "step") return { step: x.step, text: v };
+        if (x.type === "newstep") return { newstep: v };
+        const n = Math.round(Number(v));
+        if (x.type === "servings") return n >= 1 && n <= 99 ? { servings: n } : null;
+        return n >= 1 && n <= 20160 ? { total_min: n } : null;
+      };
+
+      const fieldHTML = (x) => {
+        if (x.type === "step" || x.type === "newstep") return `<textarea class="field" rows="2" data-fx placeholder="What happens in this step?" aria-label="Step">${esc(valueOf(x))}</textarea>`;
+        if (x.type === "servings" || x.type === "total") {
+          return `<label class="fx-num"><input class="field" data-fx inputmode="numeric" pattern="[0-9]*" maxlength="5" enterkeyhint="next" value="${esc(valueOf(x))}" placeholder="4"><span>${x.type === "total" ? "minutes" : "servings"}</span></label>`;
+        }
+        const item = x.type === "line" ? g.r.ingredient_groups[x.group].items[x.item] : null, v = valueOf(x);
+        const blank = (item ? item.qty == null && !g.did[f().id]?.do : v === x.value) ? FIX_BLANK : "";
+        return `<input class="field" data-fx enterkeyhint="next" autocomplete="off" autocapitalize="off" aria-label="Ingredient" value="${esc(blank + v)}"><div class="fx-reads" aria-live="polite"></div>`;
+      };
+
+      const sameDo = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const ideaHTML = (s, i) => `<button data-use="?check.accept" class="fx-idea press ${sameDo(g.did[f().id]?.do, s.do) ? "on" : ""}" data-idea="${i}"><span><b>${esc(s.say)}</b><small>${s.from === "estimate" ? '<i class="fx-guess">Estimate</i>' : ""}${esc(s.why)}</small></span><em>${sameDo(g.did[f().id]?.do, s.do) ? I.check : "Use"}</em></button>`;
+      const ideas = () => [...f().suggest, ...(g.guess[f().id] ? [g.guess[f().id]] : [])];
+      const askHTML = () => {
+        if (!f().estimate || g.guess[f().id]) return "";
+        if (g.asked === "done") return `<p class="fx-info">The AI has no estimate for this.</p>`;
+        return `<button data-use="check.estimate" class="fx-idea press" data-ask ${g.asked ? "disabled" : ""}><span><b>${g.asked ? "Estimating…" : "Estimate with AI"}</b><small>A guess, not from the source</small></span><em>${g.asked ? '<span class="spinner"></span>' : "Ask"}</em></button>`;
+      };
+      const barHTML = () => `<div class="fx-bar" aria-hidden="true">${g.list.map((x, i) => `<i class="${i === g.at ? "now" : g.did[x.id] ? "on" : ""}"></i>`).join("")}</div>`;
+
+      function paintProblem(focus) {
+        const x = f();
+        tab = Math.max(0, x.fields.findIndex((y) => { const a = g.did[x.id]?.do; return a && ((y.type === "step" && a.text != null) || (y.type === "newstep" && a.newstep)); }));
+        const quote = x.quote && x.fields[0]?.type !== "step" ? quoteHTML(g, x.quote) : "";
+        box.innerHTML = `<div class="fx-top"><button data-use="check.close" data-go="close">Close</button><b>${g.at + 1} of ${g.list.length}</b><button data-use="check.full" data-go="full">Full editor</button></div>${barHTML()}
+          <p class="fx-why">${esc(x.why)}</p><h3 class="fx-what">${esc(x.what)}</h3>${x.info ? `<p class="fx-info">${esc(x.info)}</p>` : ""}${quote}
+          <div class="fx-ideas">${ideas().map(ideaHTML).join("")}${askHTML()}</div>
+          ${x.fields.length > 1 ? `<div class="seg fx-tabs">${x.fields.map((y, i) => `<button data-use="-" data-tab="${i}" class="${i === tab ? "on" : ""}">${esc(TAB[y.type](y))}</button>`).join("")}</div>` : ""}
+          <div class="fx-field"></div>
+          <div class="actions"><button data-use="check.fine" class="btn plain press ${g.did[x.id]?.fine ? "on" : ""}" data-go="fine">It's fine</button><button data-use="?check.skip" class="btn plain press" data-go="next">Skip</button></div>`;
+        sh.scrollTop = 0;
+        paintField(focus);
+      }
+      function paintField(focus) {
+        const x = f().fields[tab];
+        $(".fx-field", box).innerHTML = x ? fieldHTML(x) : "";
+        field = $("[data-fx]", box);
+        start = field?.value || "";
+        if (field?.tagName === "TEXTAREA") grow(field);
+        showNext();
+        if (!focus || !field) return;
+        field.focus({ preventScroll: true });
+        if (field.value.startsWith(FIX_BLANK)) field.setSelectionRange(0, 0);
+      }
+      function showNext() {
+        const b = $('.actions [data-go="next"]', box), ready = typed() || g.did[f().id]?.do;
+        b.textContent = ready ? "Next" : "Skip";
+        b.classList.toggle("primary", !!ready); b.classList.toggle("plain", !ready);
+      }
+      async function read() {
+        const x = f().fields[tab], out = $(".fx-reads", box), line = field.value.trim();
+        if (!out) return;
+        const a = typed();
+        if (!a) { out.innerHTML = ""; return; }
+        const asked = reading = {};
+        let it = null;
+        try { it = (await api("/parse", { method: "POST", body: { lines: [{ line, was: x.type === "line" ? g.r.ingredient_groups[x.group].items[x.item] : null }] } })).items[0]; } catch { /* no preview */ }
+        if (asked === reading && out.isConnected) out.innerHTML = it ? "Shows as " + itemHTML(it) : "";
+      }
+
+      function paintReview() {
+        field = null;
+        const rows = g.list.map((x, i) => {
+          const a = g.did[x.id];
+          const [now, was] = a?.do ? changeText(g, a.do) : [x.what, a?.fine ? "It's fine" : "Skipped, stays in Check this"];
+          return `<button data-use="-" class="fx-row ${a?.do ? "" : "quiet"}" data-to="${i}"><span>${esc(now)}</span><small>${a?.do ? "was: " : ""}${esc(was)}</small></button>`;
+        });
+        const n = changes().length, fine = Object.values(g.did).some((a) => a.fine);
+        box.innerHTML = `<h3>${n || fine ? "Ready to save" : "Nothing changed"}</h3><p class="hint">Tap one to change it.</p><div class="fx-rows">${rows.join("")}</div>
+          <div class="actions">${n || fine ? '<button data-use="check.discard" class="btn plain press" data-go="discard">Discard</button><button data-use="?check.save" class="btn primary press" data-go="save"></button>'
+            : '<button data-use="check.close" class="btn plain press" data-go="discard">Close</button>'}</div>`;
+        const b = $('[data-go="save"]', box);
+        if (b) b.textContent = n ? `Save ${n} change${n === 1 ? "" : "s"}` : "Save";
+        sh.scrollTop = 0;
+      }
+      const changes = () => g.list.filter((x) => g.did[x.id]?.do);
+
+      const go = (i, focus = true) => {
+        g.at = i;
+        if (i >= g.list.length) return paintReview();
+        paintProblem(focus && !ideas().length); // with a suggestion the keyboard stays out of its way
+      };
+      const choose = (what) => { g.did[f().id] = what; keepGuide(g); go(g.at + 1); };
+      function next() {
+        const a = typed();
+        if (a) { count("check.type"); return choose({ do: a }); }
+        if (g.did[f().id]?.do) return go(g.at + 1);
+        count("check.skip");
+        choose({ skip: true });
+      }
+
+      async function ask(button) {
+        g.asked = "busy";
+        button.outerHTML = askHTML();
+        try {
+          const got = await api("/" + g.r.id + "/check", { method: "POST", body: {} });
+          if (got.updated !== g.r.updated) throw new Error("The recipe was changed in the meantime. Open it again.");
+          g.guess = got.estimates; g.asked = "done"; keepGuide(g);
+        } catch (err) { g.asked = null; toast(err.message); }
+        if (guide !== g || !box.isConnected || g.at >= g.list.length) return;
+        $(".fx-ideas", box).innerHTML = ideas().map(ideaHTML).join("") + askHTML(); // what is being typed stays
+      }
+
+      async function save(button) {
+        const d = guidedDraft(g), done = changes();
+        const keys = g.list.filter((x) => g.did[x.id]?.fine || (g.did[x.id]?.do && REPORTED.includes(x.kind))).flatMap((x) => x.keys);
+        button.disabled = true;
+        try {
+          const saved = await api("/" + g.r.id, { method: "PATCH", body: done.length
+            ? { ...payload(d), base_updated: g.r.updated, guided: true, ...(keys.length ? { check_ok: keys } : {}) } : { check_ok: keys } });
+          count("check.save");
+          dropGuide(g); close();
+          env.onSaved(saved);
+          toast("Saved");
+        } catch (err) { button.disabled = false; toast(err.message); }
+      }
+
+      // The full editor takes over with the changes made so far; what is fine is saved right away (not an edit).
+      async function full() {
+        const a = f() && typed();
+        if (a) g.did[f().id] = { do: a };
+        const keys = g.list.filter((x) => g.did[x.id]?.fine).flatMap((x) => x.keys);
+        try { if (keys.length) await api("/" + g.r.id, { method: "PATCH", body: { check_ok: keys } }); } catch (err) { return toast(err.message); }
+        if (changes().length) {
+          const d = guidedDraft(g);
+          delete d.items; delete d.places;
+          store.set("draft." + g.r.id, { draft: d, initial: JSON.stringify(payload(draftFrom(g.r))) });
+        }
+        dropGuide(g); close();
+        env.openEditor(g.r);
+      }
+
+      box.addEventListener("input", (e) => {
+        if (e.target !== field) return;
+        if (field.tagName === "TEXTAREA") grow(field);
+        showNext();
+        later("fix", 350, () => field && read());
+      });
+      box.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === field && field.tagName === "INPUT") { e.preventDefault(); next(); } });
+      box.addEventListener("click", (e) => {
+        const b = e.target.closest("button");
+        if (!b || b.disabled) return;
+        const act = b.dataset.go;
+        if (b.dataset.idea != null) { count("check.accept"); return choose({ do: ideas()[b.dataset.idea].do }); }
+        if (b.dataset.to != null) return go(Number(b.dataset.to));
+        if (b.dataset.tab != null) { tab = Number(b.dataset.tab); $$("[data-tab]", box).forEach((t) => t.classList.toggle("on", t === b)); return paintField(true); }
+        if (b.hasAttribute("data-ask")) return ask(b);
+        if (act === "fine") return choose({ fine: true });
+        if (act === "next") return next();
+        if (act === "full") return full();
+        if (act === "save") return save(b);
+        if (act === "discard") { dropGuide(g); return close(); }
+        if (act === "close") { // with changes: ask what to do with them, on the last screen
+          const a = typed();
+          if (a) g.did[f().id] = { do: a };
+          if (Object.values(g.did).some((x) => !x.skip)) { keepGuide(g); return go(g.list.length); }
+          dropGuide(g); close();
+        }
+      });
+
+      const ready = (data) => {
+        if (guide !== g || !box.isConnected) return;
+        if (data.updated !== g.r.updated || !data.fixes.length) { close(); return env.onClose(g.r); } // changed meanwhile: draw the new one
+        g.list = data.fixes;
+        const kept = store.get(guideKey(g.r.id), null);
+        if (kept?.base === g.r.updated) {
+          g.guess = kept.guess || {};
+          for (const x of g.list) if (kept.did[x.id]) g.did[x.id] = kept.did[x.id];
+          if (Object.keys(g.guess).length) g.asked = "done";
+        } else dropGuide(g);
+        const at = g.list.findIndex((x) => !g.did[x.id]);
+        go(at < 0 ? g.list.length : at);
+      };
+      if (g.data.now) ready(g.data.now); // already there: then the keyboard may open with the tap
+      else g.data.wait.then(ready, (err) => { if (box.isConnected) { close(); toast(err.message); } });
+    });
+  }
+
   // ---------------------------------------------------------------- open
 
   return {
     lineOf,
+    // "Check this" → Fix: data is {now, wait}, what GET /<id>/check gave (or will give)
+    fix(r, data) {
+      guide = { r, data, list: [], at: 0, did: {}, guess: {}, asked: null };
+      guideSheet(guide);
+    },
     open(r, container, { copy = false } = {}) {
       recipe = r;
       draft = draftFrom(r);

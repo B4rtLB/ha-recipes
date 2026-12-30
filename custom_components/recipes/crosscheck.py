@@ -14,6 +14,7 @@ Kinds: ``unused`` (listed, no step uses it), ``unlisted`` (a step uses it, not i
 from __future__ import annotations
 
 import difflib
+from functools import lru_cache
 import re
 from typing import Any
 
@@ -77,8 +78,9 @@ def _names(text: Any) -> set[str]:
     return {w for w in faithful._words(text) if w not in _NOT_A_NAME}  # noqa: SLF001 (same package)
 
 
+@lru_cache(maxsize=50000)
 def _alike(a: str, b: str) -> bool:
-    if faithful._same_word(a, b):  # noqa: SLF001
+    if faithful._same_word(a, b) or f"{a}s" == b or f"{b}s" == a:  # noqa: SLF001 ("egg" / "eggs" is too short for it)
         return True
     stem_a, stem_b = (w[:-3] + "y" if w.endswith("ies") else w for w in (a, b))
     if len(stem_a) >= 4 and len(stem_b) >= 4 and (stem_a.startswith(stem_b) or stem_b.startswith(stem_a)):
@@ -102,13 +104,16 @@ def _items(recipe: dict[str, Any]):
 def _unused(recipe: dict[str, Any], staples: list[str], excuse: re.Pattern[str]) -> list[dict[str, Any]]:
     steps = recipe.get("steps") or []
     text = " ".join(f"{s.get('text') or ''} {s.get('tip') or ''}" for s in steps)
-    words = set(re.findall(r"[a-zà-ÿ]+", text.lower()))
+    prep = " ".join(p.get("text") or "" for p in recipe.get("prep") or [])  # "Get ready first"
+    words = set(re.findall(r"[a-zà-ÿ]+", f"{text} {prep}".lower()))
     linked = {(u.get("name") or "").lower() for s in steps for u in s.get("uses") or []}
     everything = bool(_EVERYTHING.search(text))
     out = []
+    used = 0
     for g, i, group, item in _items(recipe):
         name = item.get("name") or ""
         note = item.get("note") or ""
+        used += name.lower() in linked or _mentions(_names(name), words)
         if everything or name.lower() in linked or excuse.search(f"{group} {name} {note}"):
             continue
         if pantry.is_staple(name, [*pantry.DEFAULT_STAPLES, *staples]) or item.get("qty") is None:
@@ -129,7 +134,7 @@ def _unused(recipe: dict[str, Any], staples: list[str], excuse: re.Pattern[str])
             continue  # "add the seeds": the sesame seeds
         out.append({"key": f"unused:{name.lower()}", "kind": "unused", "group": g, "item": i, "name": name,
                     "text": f"{name} is in the list, but no step uses it"})
-    return out
+    return out if used > len(out) else []  # steps that hardly name anything ("Mix.") say nothing about the list
 
 
 # What a step can ask for: (words in the step, words in the list that cover it). Only things that are
@@ -178,7 +183,7 @@ def _sentences(text: str) -> list[str]:
     return [s for s in re.split(r"(?<=[.!?;])\s+", text or "") if s.strip()]
 
 
-def _unlisted(recipe: dict[str, Any]) -> list[dict[str, Any]]:
+def _unlisted(recipe: dict[str, Any], staples: list[str]) -> list[dict[str, Any]]:
     listed = " | ".join(f"{name} {item.get('name') or ''} {item.get('note') or ''}" for _, _, name, item in _items(recipe))
     if not listed:
         return []
@@ -193,7 +198,7 @@ def _unlisted(recipe: dict[str, Any]) -> list[dict[str, Any]]:
                     word = match.group(0).lower()
                     near = sentence[max(0, match.start() - 22): match.end() + 14]
                     after = sentence[match.end():]
-                    if covers.search(listed) or word in seen or _NOT_NEEDED.search(near) or dutch and _DUTCH_OR.search(near):
+                    if covers.search(listed) or word in seen or pantry.is_staple(word, staples) or _NOT_NEEDED.search(near) or dutch and _DUTCH_OR.search(near):
                         continue
                     if re.match(r"[ -](?:mix\w*|noodles?|cookers?|bowl|oil|bread|sauce|powder|paper|pan|wine|vinegar|paste)\b", after, re.IGNORECASE):
                         continue  # "rice cooker", "ginger bread": another thing
@@ -266,8 +271,9 @@ def _step_against_list(recipe: dict[str, Any]) -> list[dict[str, Any]]:
             total = sum(h[1] for h in have)
             if said[1] > total * 1.25:
                 g, i, item = owners[0]
-                out.append({"key": f"step_amount:{n}:{amount['said'].lower()} {item['name'].lower()}", "kind": "step_amount",
+                out.append({"key": f"step_amount:{amount['said'].lower()} {item['name'].lower()}", "kind": "step_amount",
                             "step": n, "group": g, "item": i, "name": item["name"], "said": amount["said"],
+                            "qty": amount["qty"], "unit": amount["unit"],
                             "text": f"Step {n + 1} uses {amount['said']} {item['name']}, the list has {_amount(item)}"})
     return out
 
@@ -302,7 +308,7 @@ def _odd_amounts(recipe: dict[str, Any]) -> list[dict[str, Any]]:
 
 # ------------------------------------------------------------------ the steps themselves
 
-_BOTH = re.compile(r"(\d{2,3})\s*°\s*C\b[^\d]{0,12}?(\d{3})\s*°\s*F\b")
+_BOTH = re.compile(r"(\d{2,3})\s*°\s*C\b[^\d]{0,12}?(\d{3})\s*°\s*F\b\)?")
 _CELSIUS = re.compile(r"(?<![\d-])(\d{2,3})\s*°\s*C\b")
 # A step that stops in the middle: it ends in a comma or in a word that needs another one.
 _UNFINISHED = re.compile(r"(?:,|\b(?:and|or|the|a|an|with|of|to|for|until|then|into|en|de|het|een|met|van|tot|voor|dan)|\.\.\.|…)\s*$", re.IGNORECASE)
@@ -344,12 +350,19 @@ def _steps(recipe: dict[str, Any]) -> list[dict[str, Any]]:
                     flag("timer", n, f"{seconds}:{text[:40]}", f" has a timer of {_minutes(seconds)}, the text says {_minutes(max(known))}", seconds=seconds)
         for m in range(n):
             other = (steps[m].get("text") or "").strip()
-            if len(text) > 40 and not step.get("alt") and difflib.SequenceMatcher(None, text.lower(), other.lower(), autojunk=False).ratio() > 0.92:
+            if step.get("alt") or min(len(text), len(other)) < 40 or abs(len(text) - len(other)) > 0.16 * len(text):
+                continue  # too short, or too different in length to be the same (and slow to compare)
+            same = difflib.SequenceMatcher(None, text.lower(), other.lower(), autojunk=False)
+            if same.quick_ratio() > 0.92 and same.ratio() > 0.92:
                 flag("double", n, text[:60], f" says the same as step {m + 1}")
     total = recipe.get("total_min")
-    longest = max(((min(found), n) for n, s in enumerate(steps) if not s.get("alt") and (found := parser.find_durations(s.get("text") or ""))), default=None)
-    if total and longest and longest[0] > total * 60 * 1.1:
-        flag("total_time", longest[1], str(total), f" alone takes {_minutes(longest[0])}, the recipe says {_minutes(int(total) * 60)} in total", seconds=longest[0])
+    # "overnight, or 4 hours at room temperature": the shortest way counts
+    times = [(min(found), n) for n, s in enumerate(steps) if not s.get("alt") and (found := parser.find_durations(s.get("text") or ""))]
+    long = [(seconds, n) for seconds, n in times if total and seconds > total * 60 * 1.1]
+    if long:
+        seconds, n = max(long)
+        flag("total_time", n, str(total), f" alone takes {_minutes(seconds)}, the recipe says {_minutes(int(total) * 60)} in total",
+             seconds=seconds, wait=sum(s for s, _ in long))
     return out
 
 
@@ -357,4 +370,4 @@ def findings(recipe: dict[str, Any], staples: list[str], excuse: re.Pattern[str]
     """Everything that does not fit, in the order of the recipe. ``excuse``: check.py's "to serve", "optional"..."""
     if not recipe.get("steps") or not any(g.get("items") for g in recipe.get("ingredient_groups") or []):
         return []
-    return [*_odd_amounts(recipe), *_unused(recipe, staples, excuse), *_unlisted(recipe), *_step_against_list(recipe), *_steps(recipe)]
+    return [*_odd_amounts(recipe), *_unused(recipe, staples, excuse), *_unlisted(recipe, staples), *_step_against_list(recipe), *_steps(recipe)]

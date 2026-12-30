@@ -43,6 +43,14 @@ class FakeAI(AITaskEntity):
         if "Albert Heijn" in task.instructions[:200]:
             self.hass_.data["fake_ai_last"]["ah_calls"] = self.hass_.data["fake_ai_last"].get("ah_calls", 0) + 1
             return GenDataTaskResult(conversation_id=str(uuid.uuid4()), data=json.dumps(ah_answer(task.instructions)))
+        if task.instructions.startswith("A recipe misses some information"):  # suggest.py's estimate
+            if "AI_FAILS" in task.instructions:
+                raise HomeAssistantError("OpenAI response incomplete: max output tokens reached")
+            out = {}
+            for row in task.instructions.split("QUESTIONS\n", 1)[1].splitlines():
+                number, question = row.split(". ", 1)
+                out[number] = 4 if "servings" in question else "Stir it in and cook until soft." if "A step" in question else [150, "g"]
+            return GenDataTaskResult(conversation_id=str(uuid.uuid4()), data=json.dumps(out))
         src = task.instructions.split("SOURCE MATERIAL", 1)[-1]
         self.hass_.data["fake_ai_last"]["prompt"] = task.instructions
         self.hass_.data["fake_ai_last"]["attachments"] = [str(a.path) for a in (task.attachments or [])]
@@ -60,7 +68,7 @@ class FakeAI(AITaskEntity):
              {"qty": 0.5, "unit": "tsp", "name": "chili flakes", "source_line": "½ tsp chili flakes"},
              {"qty": None, "unit": None, "name": "salt", "note": "to taste", "source_line": "salt to taste"}]},
              {"name": "Sauce", "items": [{"qty": 200, "unit": "ml", "name": "coconut milk", "source_line": "200 ml coconut milk"}]}],
-          "steps": [{"text": "Fry the chicken for 5 minutes until golden.", "timers": [{"seconds": 300, "label": "Fry chicken"}]},
+          "steps": [{"text": "Fry the chicken with the garlic and chili flakes for 5 minutes until golden.", "timers": [{"seconds": 300, "label": "Fry chicken"}]},
                     {"text": "Add the sauce and simmer 10-15 minutes.", "timers": [],
                      "said": {"from": "Two cups of rice", "to": "cups of rice"} if "SPEECH TRANSCRIPT" in src else None},
                     {"text": "Serve with rice."}],

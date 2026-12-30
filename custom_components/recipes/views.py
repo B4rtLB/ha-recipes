@@ -95,6 +95,8 @@ def serialize(hass: HomeAssistant, recipe: dict[str, Any], *, full: bool) -> dic
     out.update(cooked.summary(recipe))
     out["collections"] = list(recipe.get("collections") or [])
     out["check"] = check.open_problems(recipe, _data(hass).store.staples)
+    if full:
+        out["to_fix"] = len(check.to_fix(recipe, _data(hass).store.staples)) if out["check"] else 0
     out["image_url"] = _media_url(hass, rid, image)
     if full:
         out["poster_url"] = _media_url(hass, rid, media.get("poster") or media.get("image"))
@@ -298,7 +300,8 @@ class RecipeView(HomeAssistantView):
         """Edit a recipe: simple fields, or its title, servings, ingredients, steps and tips.
 
         ``this_week`` (bool) puts it on the "This week" list or takes it off.
-        ``check_ok`` (true) dismisses the "Check this" flag.
+        ``check_ok`` (true) dismisses the "Check this" flag; a list of keys only those problems.
+        The list can go with an edit (``guided``: true): the guided fixing saves both at once.
         ``cooked`` (bool, with an optional ``date``) adds or removes a day in the cooked log.
         ``collection`` (an id) with ``member`` (bool) puts it in a collection or takes it out.
 
@@ -317,10 +320,16 @@ class RecipeView(HomeAssistantView):
             rating = changes["rating"]
             if rating is not None and not (isinstance(rating, int) and not isinstance(rating, bool) and 1 <= rating <= 5):
                 return self.json_message("rating must be 1 to 5, or null", HTTPStatus.BAD_REQUEST)
+        fine: list[str] = []
         if "check_ok" in body:
-            if body != {"check_ok": True}:
-                return self.json_message("check_ok must be true, on its own", HTTPStatus.BAD_REQUEST)
-            return self.json(serialize(hass, store.async_dismiss_check(recipe_id), full=True))
+            if body == {"check_ok": True}:
+                return self.json(serialize(hass, store.async_dismiss_check(recipe_id), full=True))
+            try:
+                fine = check.clean_keys(body["check_ok"])
+            except ValueError as err:
+                return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
+            if len(body) == 1:
+                return self.json(serialize(hass, store.async_dismiss_check(recipe_id, fine), full=True))
         if "collection" in body:
             if set(body) != {"collection", "member"} or not isinstance(body["collection"], str) or not isinstance(body["member"], bool):
                 return self.json_message("Send collection and member", HTTPStatus.BAD_REQUEST)
@@ -355,10 +364,16 @@ class RecipeView(HomeAssistantView):
                 return self.json_message("The recipe is still being read", HTTPStatus.CONFLICT)
             if body.get("base_updated") and body["base_updated"] != recipe.get("updated"):
                 return self.json_message("The recipe was changed in the meantime. Open it again.", HTTPStatus.CONFLICT)
-        changes.update(edit.mark_edit(recipe, content, utcnow_iso()))
+        guided = body.get("guided") is True
+        no_amount = {i["key"] for i in check.issues(recipe, store.staples) if i["kind"] == "amount"}
+        changes.update(edit.mark_edit(recipe, content, utcnow_iso(), guided=guided))
         if "this_week" in body:
             store.async_set_week(recipe_id, this_week)
         recipe = store.async_update(recipe_id, changes)
+        if guided:  # "dill" accepted without an amount is not a new problem
+            fine = [*fine, *(i["key"] for i in check.issues(recipe, store.staples) if i["kind"] == "amount" and i["key"] not in no_amount)]
+        if fine:
+            store.async_dismiss_check(recipe_id, fine)
         if "title" in changes:
             await store.async_rename_media(recipe_id)
         return self.json(serialize(hass, recipe, full=True))
@@ -368,6 +383,34 @@ class RecipeView(HomeAssistantView):
         hass: HomeAssistant = request.app["hass"]
         await _data(hass).store.async_delete(recipe_id)
         return self.json({"ok": True})
+
+
+class RecipeCheckView(HomeAssistantView):
+    """The guided fixing of "Check this": the open problems with suggestions. Saves nothing."""
+
+    url = URL_API + "/{recipe_id}/check"
+    name = "api:recipes:check"
+
+    async def get(self, request: web.Request, recipe_id: str) -> web.Response:
+        """The problems one by one, looked up in the saved source."""
+        data = _data(request.app["hass"])
+        recipe = data.store.recipes.get(recipe_id)
+        if recipe is None:
+            return self.json_message("Not found", HTTPStatus.NOT_FOUND)
+        updated = recipe.get("updated")  # before the wait: an older one is refused when saving, never the other way round
+        return self.json({"updated": updated, "fixes": await data.processor.fixes(recipe_id)})
+
+    async def post(self, request: web.Request, recipe_id: str) -> web.Response:
+        """Ask the AI for an estimate of what nothing else settles: {"updated", "estimates": {problem: suggestion}}."""
+        data = _data(request.app["hass"])
+        recipe = data.store.recipes.get(recipe_id)
+        if recipe is None:
+            return self.json_message("Not found", HTTPStatus.NOT_FOUND)
+        updated = recipe.get("updated")
+        try:
+            return self.json({"updated": updated, "estimates": await data.processor.estimate_fixes(recipe_id)})
+        except (HomeAssistantError, ValueError) as err:
+            return self.json_message(f"No estimate: {err}", HTTPStatus.BAD_GATEWAY)
 
 
 class RecipeParseView(HomeAssistantView):
@@ -1021,7 +1064,7 @@ def register_views(hass: HomeAssistant) -> None:
     for view in (
         AppIndexView, ServiceWorkerView, ManifestView, RecipesListView, SettingsView,
         RecipeParseView, StaplesView, CollectionsView, CollectionView, UsageView, RecipeRestoreView,
-        RecipeView, RecipeRetryView, RecipePhotosView, RecipePhotoView, RecipeShoppingView, AhSearchView, AhPhotosView, RecipeAhView, RecipeAhPlanView, RecipeMediaView, RecipePdfView,
+        RecipeView, RecipeCheckView, RecipeRetryView, RecipePhotosView, RecipePhotoView, RecipeShoppingView, AhSearchView, AhPhotosView, RecipeAhView, RecipeAhPlanView, RecipeMediaView, RecipePdfView,
         RecipeDebugView, RecipeDebugRerunView, RecipeDebugApplyView,
     ):
         hass.http.register_view(view())
