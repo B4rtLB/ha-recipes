@@ -55,7 +55,7 @@ def merge(saved: dict[str, str], changes: dict[str, str | None]) -> tuple[dict[s
 
 # ------------------------------------------------------------------ links from Albert Heijn's answer
 
-WIDTH = 200  # sharp enough for a 60px tile on a phone
+WIDTH = 200  # sharp enough for the tiles on a phone
 
 
 def read_pictures(answer: Any, asked: list[int]) -> dict[int, str | None]:

@@ -1062,8 +1062,8 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   ok((checked || moved === placed) && (await tops()) === moved && (await packs()) === start + 1 && await page.evaluate(() => document.activeElement?.dataset.a === 'more'), 'AH: a late or broken picture moves nothing, packs and focus stay');
   await chicken.locator('[data-a="less"]').click();
   const looks = [await tileOf('Kipdijfilet'), await tileOf('Knoflook'), await tileOf('Gele uien')];
-  const noPhoto = { photo: false, img: false, icon: 'visible', w: 60, h: 60 };
-  ok(JSON.stringify(looks) === JSON.stringify([{ photo: true, img: true, icon: 'hidden', w: 60, h: 60 }, noPhoto, noPhoto]), `AH: photo, broken photo and icon ${JSON.stringify(looks)}`);
+  const noPhoto = { photo: false, img: false, icon: 'visible', w: 76, h: 76 };
+  ok(JSON.stringify(looks) === JSON.stringify([{ photo: true, img: true, icon: 'hidden', w: 76, h: 76 }, noPhoto, noPhoto]), `AH: photo, broken photo and icon ${JSON.stringify(looks)}`);
   const attrs = await page.$$eval('#ah .ah-tile img', (l) => l.map((i) => [i.getAttribute('alt'), i.loading, i.referrerPolicy].join('|')));
   ok(attrs.every((a) => a === '|lazy|no-referrer') && asked.every(([, ref]) => !ref) && asked.filter(([u]) => u.includes('TEST_BROKEN?')).length === 1, `AH: lazy, no referrer, a broken one is asked for once ${attrs} ${asked.length}`);
   await page.waitForTimeout(300);
@@ -1091,7 +1091,7 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   await page.fill('#ah-q', 'citroen');
   await page.waitForFunction(() => document.querySelector('#ah-results button b')?.textContent === 'Proef Citroen');
   await page.waitForFunction(() => document.querySelector('#ah-results .ah-tile') && !document.querySelector('#ah-results img')); // its picture is broken
-  ok(await page.$eval('#ah-results .ah-tile', (t) => t.offsetWidth === 44 && t.offsetHeight === 44 && !t.classList.contains('photo')), 'AH: smaller tiles, and an icon for a broken picture, in the search');
+  ok(await page.$eval('#ah-results .ah-tile', (t) => t.offsetWidth === 92 && t.offsetHeight === 92 && !t.classList.contains('photo')), 'AH: bigger tiles, and an icon for a broken picture, in the search');
   await shot('60-ah-5-search');
   await page.fill('#ah-q', '');
   await page.locator('#ah-results button', { hasText: 'light' }).click();
@@ -1123,7 +1123,7 @@ const freshList = () => { if (!sessionStorage.getItem('recipes.keepList')) local
   await wp.click('#shop-ah');
   await wp.waitForSelector('#ah .ah-item');
   await wp.waitForFunction(() => document.querySelectorAll('#ah .ah-tile img').length === 3 && [...document.querySelectorAll('#ah .ah-tile img')].every((i) => i.naturalWidth));
-  ok(await wp.$$eval('#ah .ah-tile', (l) => l.length > 5 && l.every((t) => t.offsetWidth === 60 && t.offsetHeight === 60)), 'AH: tiles on the wide screen');
+  ok(await wp.$$eval('#ah .ah-tile', (l) => l.length > 5 && l.every((t) => t.offsetWidth === 76 && t.offsetHeight === 76)), 'AH: tiles on the wide screen');
   await wp.waitForTimeout(400);
   await wp.screenshot({ path: path.join(out, '62-ah-landscape-products.png') });
   ok((await wp.$eval('#ah-open', (a) => a.href)).startsWith('https://www.ah.nl/mijnlijst/add-multiple?p='), 'AH: the same link on a laptop');
